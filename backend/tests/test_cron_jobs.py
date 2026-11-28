@@ -17,6 +17,11 @@ from src.services.cron_service import (
 from tests.agent_helpers import call, run_turn, use_script
 
 
+def job_call(tool: str, **args) -> AIMessage:
+    """Like agent_helpers.call, for tools whose argument is itself called `name`."""
+    return AIMessage(content="", tool_calls=[{"name": tool, "args": args, "id": "c1"}])
+
+
 @pytest.fixture
 def dms(monkeypatch) -> list[str]:
     sent: list[str] = []
@@ -234,7 +239,7 @@ async def test_agent_lists_jobs_without_internal_ones(owner, monkeypatch, test_j
 
 async def test_agent_runs_a_job_and_gets_its_output(owner, monkeypatch, test_job, dms):
     model = use_script(
-        monkeypatch, call("run_scheduled_job", "c1", name="ping"), AIMessage(content="pong!")
+        monkeypatch, job_call("run_scheduled_job", name="ping"), AIMessage(content="pong!")
     )
 
     events = await run_turn(owner, "run ping now")
@@ -249,7 +254,7 @@ async def test_agent_runs_a_job_and_gets_its_output(owner, monkeypatch, test_job
 async def test_agent_cannot_run_hidden_jobs(owner, monkeypatch, dms):
     use_script(
         monkeypatch,
-        call("run_scheduled_job", "c1", name="rag_digest_sweep"),
+        job_call("run_scheduled_job", name="rag_digest_sweep"),
         AIMessage(content="Can't."),
     )
 
@@ -263,7 +268,7 @@ async def test_agent_cannot_run_hidden_jobs(owner, monkeypatch, dms):
 async def test_agent_pauses_a_job(owner, monkeypatch, test_job):
     use_script(
         monkeypatch,
-        call("set_scheduled_job_enabled", "c1", name="ping", enabled=False),
+        job_call("set_scheduled_job_enabled", name="ping", enabled=False),
         AIMessage(content="Paused."),
     )
 
