@@ -2,7 +2,7 @@
 
 **Feature Branch**: `tasks/daily_news`
 **Created**: 2026-11-28
-**Status**: Design agreed (grilling session), not yet implemented
+**Status**: Implemented
 **Input**: "I want to add a daily get news task", plus integrating TinyFish into the app, a UI page to manage scheduled jobs with a manual trigger, and triggering jobs from chat (web, Slack, extension).
 
 Delivered as **one PR**.
@@ -193,7 +193,7 @@ The tools work across web, Slack and the Chrome extension through the shared age
 
 Run from `backend/` so `.env` loads.
 
-- `python scripts/run_news_digest.py --dry-run` prints per-source item counts and the rendered text, without sending a DM.
+- `python -m scripts.run_news_digest --dry-run` prints per-source item counts and the rendered text, without sending a DM.
 - `--no-llm` forces the raw-headline renderer.
 - Without flags, it runs the real job and sends the DM.
 

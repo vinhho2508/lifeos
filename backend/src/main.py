@@ -18,11 +18,10 @@ async def lifespan(app: FastAPI):
     await run_migrations()
     await open_checkpointer()
 
-    # Import to trigger @cron_service.register decorators, then start scheduler
-    from src.services import cron_jobs  # noqa: F401
+    # Loads the @cron_service.register jobs from src.services.cron_jobs, then schedules them.
     from src.services.cron_service import cron_service
 
-    cron_service.start()
+    await cron_service.start()
 
     from src.services.rag.ingest import sweep_pending
 

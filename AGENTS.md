@@ -55,6 +55,8 @@ docker-compose up -d   # pgvector/pgvector:pg16 on :5432
 - **Chat agent**: `backend/src/agent/` — `create_agent` (LangChain v1) with tools in `tools.py`, policies as middleware in `middleware.py`, history replay in `history.py`, stream mapping and persistence in `runner.py`. The stream contract is `specs/002-agent-loop/contracts/chat-stream.md`. Tools take the user from `runtime.context` (`AgentContext`), never from model arguments.
 - **Auth**: `get_current_user` (`backend/src/core/auth.py`) guards `/chat/*` (JWT bearer or `X-Service-Token`). `/documents/*` uses it too. The tasks and settings routers still use the first user in the DB.
 - **RAG**: `backend/src/services/rag/`. `ingest.py` is the digest state machine (`documents.status` is the queue, resumed by `sweep_pending()` at startup and every 5 min). `search.py` does hybrid pgvector + full-text search with RRF. Embeddings never fall back to fake vectors; tests swap them with `embeddings.set_embedder()` (`fake_embeddings` fixture), and an autouse fixture records `schedule_digest` calls instead of running them.
+- **Scheduled jobs**: code-defined in `backend/src/services/cron_jobs.py` via `@cron_service.register(cron, tz=..., agent_visible=..., internal=...)`. Jobs *return* a `JobResult`; `cron_service.run()` records state in `cron_job_states` (pause flag + latest run only) and DMs the text on Slack. Schedules are code-only (no UI/DB override); the `/scheduled-jobs` page and the chat tools (`list_scheduled_jobs`, `run_scheduled_job`, `set_scheduled_job_enabled`) can run, pause and resume them. Cron times use `CRON_TIMEZONE` unless a job passes `tz`. Spec: `specs/003-scheduled-jobs-news/spec.md`.
+- **News + TinyFish**: `services/tinyfish.py` is a generic Search/Fetch client; `services/news/` builds the 07:00 digest (TinyFish news search + Hacker News → structured LLM briefing; links always come from source items). Tune with `cd backend && python -m scripts.run_news_digest --dry-run`.
 - **Async SQLAlchemy 2.0 everywhere**: `create_async_engine`, `AsyncSession`, `mapped_column`, `Mapped[...]`. Never use sync engines or `session.query()`.
 - **Single-user hardcode**: Auth allows only `vinhho2508@gmail.com` via `ALLOWED_USER_EMAIL` in `backend/src/core/database.py` (`Settings`).
 - **Backend auto-creates `vector` extension** on startup (`CREATE EXTENSION IF NOT EXISTS vector`).
@@ -68,6 +70,8 @@ docker-compose up -d   # pgvector/pgvector:pg16 on :5432
 - `DATABASE_URL` — used by backend (auto-prefixed with `postgresql+asyncpg://` if needed)
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_USER_EMAIL`
 - `OPENAI_API_KEY` — RAG embeddings and chat
+- `TINYFISH_API_KEY` — TinyFish news search for the daily digest (empty disables those sources)
+- `CRON_TIMEZONE` — zone for cron schedules, e.g. `Asia/Ho_Chi_Minh` (default `UTC`)
 - `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `SLACK_APP_TOKEN` (bot)
 - `VITE_API_URL` — frontend build target
 - `VITE_GOOGLE_CLIENT_ID` — frontend Google login
