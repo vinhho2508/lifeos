@@ -184,3 +184,22 @@ class UserSettings(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
     )
+
+
+class CronJobState(Base):
+    """Latest state of one code-defined cron job (schedules themselves live in code)."""
+
+    __tablename__ = "cron_job_states"
+    name: Mapped[str] = mapped_column(String(100), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    last_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # running | ok | error
+    last_status: Mapped[Optional[str]] = mapped_column(String(20))
+    last_duration_ms: Mapped[Optional[int]] = mapped_column(Integer)
+    last_error: Mapped[Optional[str]] = mapped_column(Text)
+    last_output: Mapped[Optional[str]] = mapped_column(Text)
+    # schedule | ui | chat
+    last_trigger: Mapped[Optional[str]] = mapped_column(String(20))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )

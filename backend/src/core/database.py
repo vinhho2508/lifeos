@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     RAG_MAX_CHUNKS: int = 2000
     RAG_DIGEST_CONCURRENCY: int = 2
     RAG_MIN_SIMILARITY: float = 0.25
+    # TinyFish Search/Fetch (https://agent.tinyfish.ai/api-keys); empty disables it.
+    TINYFISH_API_KEY: str = ""
+    # Default timezone for cron schedules (e.g. Asia/Ho_Chi_Minh); jobs may override it.
+    CRON_TIMEZONE: str = "UTC"
     # LangSmith tracing (optional); exported to os.environ by src.core.tracing.
     LANGSMITH_TRACING: bool = False
     LANGSMITH_API_KEY: str = ""

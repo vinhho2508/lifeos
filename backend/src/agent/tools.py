@@ -8,7 +8,9 @@ Every tool returns (content, artifact):
 Tools raise ToolError for problems the model should see and can recover from.
 """
 
+import asyncio
 import json
+import re
 import uuid
 from datetime import datetime
 from typing import Literal
@@ -21,6 +23,7 @@ from src.agent.context import AgentContext
 from src.core.database import async_session_factory
 from src.models.all_models import DocStatusEnum, Document, StatusEnum, Task
 from src.services import task_service
+from src.services.cron_service import JobAlreadyRunning, JobInfo, JobNotFound, cron_service
 from src.services.image_generation import image_service
 from src.services.rag.embeddings import EmbeddingsNotConfigured
 from src.services.rag.search import hybrid_search
@@ -261,8 +264,115 @@ async def generate_image(prompt: str):
     )
 
 
-TOOLS = [search_documents, list_documents, create_task, list_tasks, update_task, generate_image]
+# How long run_scheduled_job waits for the job before replying "still running".
+JOB_WAIT_SECONDS = 90.0
 
-# Per-tool timeouts in seconds; image generation is much slower than DB tools.
-TOOL_TIMEOUTS = {"generate_image": 120.0}
+
+_SLACK_LINK = re.compile(r"<(https?://[^|>\s]+)\|([^>]+)>")
+_SLACK_BOLD = re.compile(r"(?<![*\w])\*([^*\n]+)\*(?![*\w])")
+
+
+def slack_to_markdown(text: str) -> str:
+    """Job output is Slack mrkdwn; chat clients render standard Markdown."""
+
+    def link(m: re.Match) -> str:
+        label = m.group(2).replace("[", "\\[").replace("]", "\\]")
+        return f"[{label}]({m.group(1)})"
+
+    text = _SLACK_LINK.sub(link, text)
+    text = _SLACK_BOLD.sub(r"**\1**", text)
+    return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+def _visible_job(name: str):
+    try:
+        job = cron_service.get(name)
+    except JobNotFound:
+        job = None
+    if job is None or not job.agent_visible:
+        raise ToolError(f"no scheduled job named '{name}'; call list_scheduled_jobs")
+    return job
+
+
+def _job_dict(info: JobInfo, tz: str) -> dict:
+    data = {
+        "name": info.name,
+        "description": info.description,
+        "schedule": f"{info.cron_expr} ({info.timezone})",
+        "enabled": info.enabled,
+        "next_run": _local_iso(info.next_run_at, tz),
+        "last_run": _local_iso(info.last_run_at, tz),
+        "last_status": info.last_status,
+    }
+    if info.last_error:
+        data["last_error"] = info.last_error
+    return data
+
+
+@tool(response_format="content_and_artifact")
+async def list_scheduled_jobs(runtime: ToolRuntime[AgentContext]):
+    """List the user's scheduled jobs (daily news, task digest, reminders, crypto prices...).
+
+    Shows each job's schedule, whether it is paused, its next run and how its last run
+    went. Use the returned names for run_scheduled_job and set_scheduled_job_enabled.
+    """
+    tz = runtime.context.timezone
+    jobs = [_job_dict(j, tz) for j in await cron_service.list_jobs() if j.agent_visible]
+    summary = f"{len(jobs)} scheduled job{'s' if len(jobs) != 1 else ''}"
+    return json.dumps(jobs), {"summary": summary, "output": jobs}
+
+
+@tool(response_format="content_and_artifact")
+async def run_scheduled_job(name: str, runtime: ToolRuntime[AgentContext]):
+    """Run a scheduled job right now and return its output, e.g. "get me the news now".
+
+    The output is also sent to the user's Slack DM. Show the returned text to the user
+    as-is (it is already formatted); do not summarize it away.
+    """
+    _visible_job(name)
+    try:
+        task = cron_service.start_background(name, "chat")
+    except JobAlreadyRunning as e:
+        raise ToolError(str(e))
+    try:
+        result = await asyncio.wait_for(asyncio.shield(task), JOB_WAIT_SECONDS)
+    except TimeoutError:
+        message = f"'{name}' is still running; its output will arrive in Slack when done."
+        return message, {"summary": f"Started {name} (still running)", "output": None}
+
+    if not result.ok:
+        info = await cron_service.describe(name)
+        detail = info.last_error or result.text or "unknown error"
+        raise ToolError(f"'{name}' failed: {detail}")
+    text = slack_to_markdown(result.text) if result.text else f"'{name}' ran with no output."
+    return text, {"summary": f"Ran {name}", "output": {"text": text}}
+
+
+@tool(response_format="content_and_artifact")
+async def set_scheduled_job_enabled(name: str, enabled: bool, runtime: ToolRuntime[AgentContext]):
+    """Pause (enabled=false) or resume (enabled=true) a scheduled job's schedule.
+
+    Confirm with the user before pausing. Paused jobs can still be run manually.
+    """
+    _visible_job(name)
+    await cron_service.set_enabled(name, enabled)
+    data = _job_dict(await cron_service.describe(name), runtime.context.timezone)
+    summary = f"{'Resumed' if enabled else 'Paused'} {name}"
+    return json.dumps(data), {"summary": summary, "output": data}
+
+
+TOOLS = [
+    search_documents,
+    list_documents,
+    create_task,
+    list_tasks,
+    update_task,
+    generate_image,
+    list_scheduled_jobs,
+    run_scheduled_job,
+    set_scheduled_job_enabled,
+]
+
+# Per-tool timeouts in seconds; image generation and job runs are much slower than DB tools.
+TOOL_TIMEOUTS = {"generate_image": 120.0, "run_scheduled_job": JOB_WAIT_SECONDS + 10}
 DEFAULT_TOOL_TIMEOUT = 20.0

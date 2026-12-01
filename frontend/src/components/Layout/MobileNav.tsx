@@ -19,7 +19,7 @@ export const MobileTopBar: React.FC = () => (
 export const MobileTabBar: React.FC = () => (
   <nav
     aria-label="Main"
-    className="grid shrink-0 grid-cols-4 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden"
+    className="grid shrink-0 grid-cols-5 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden"
   >
     {navItems.map(({ path, label, icon: Icon }) => (
       <NavLink
