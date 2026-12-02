@@ -12,6 +12,7 @@ import asyncio
 import json
 import re
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -20,9 +21,18 @@ from langchain.tools import ToolRuntime, tool
 from sqlalchemy import select
 
 from src.agent.context import AgentContext
-from src.core.database import async_session_factory
-from src.models.all_models import DocStatusEnum, Document, StatusEnum, Task
-from src.services import task_service
+from src.core.database import async_session_factory, settings
+from src.models.all_models import (
+    Artifact,
+    ArtifactSourceEnum,
+    ArtifactTypeEnum,
+    ArtifactVersion,
+    DocStatusEnum,
+    Document,
+    StatusEnum,
+    Task,
+)
+from src.services import artifact_service, task_service
 from src.services.cron_service import JobAlreadyRunning, JobInfo, JobNotFound, cron_service
 from src.services.image_generation import image_service
 from src.services.rag.embeddings import EmbeddingsNotConfigured
@@ -361,6 +371,215 @@ async def set_scheduled_job_enabled(name: str, enabled: bool, runtime: ToolRunti
     return json.dumps(data), {"summary": summary, "output": data}
 
 
+# ---------------------------------------------------------------------------
+# Artifacts (specs/004-artifacts). Not to be confused with LangChain's tool
+# "artifact" (the dict each tool returns for the UI): `lifeos_artifact` in that
+# dict becomes an `artifact` stream event that opens the artifact panel.
+# ---------------------------------------------------------------------------
+
+ArtifactType = Literal["markdown", "html"]
+ARTIFACT_PREVIEW_CHARS = 500
+ARTIFACT_READ_MAX_CHARS = 30_000
+
+
+@contextmanager
+def _artifact_errors():
+    try:
+        yield
+    except artifact_service.ArtifactError as e:
+        raise ToolError(str(e)) from None
+
+
+def _parse_artifact_id(value: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        raise ToolError(f"artifact_id '{value}' is not a valid id; use an id from list_artifacts")
+
+
+def artifact_url(artifact_id: uuid.UUID, version: int | None = None) -> str:
+    url = f"{settings.PUBLIC_APP_URL.rstrip('/')}/artifacts/{artifact_id}"
+    return f"{url}?v={version}" if version else url
+
+
+def _artifact_result(
+    verb: str, artifact: Artifact, version: ArtifactVersion, content: str
+) -> tuple[str, dict]:
+    data = {
+        "id": str(artifact.id),
+        "version": version.version,
+        "title": artifact.title,
+        "type": artifact.type.value,
+    }
+    card = {
+        "id": data["id"],
+        "version": version.version,
+        "title": artifact.title,
+        "artifact_type": artifact.type.value,
+        "url": artifact_url(artifact.id, version.version),
+    }
+    if artifact.type == ArtifactTypeEnum.MARKDOWN:
+        card["preview"] = content[:ARTIFACT_PREVIEW_CHARS]
+    model_text = json.dumps(data) + (
+        " The artifact is shown to the user in a side panel; don't repeat its content."
+    )
+    return model_text, {
+        "summary": f"{verb} '{artifact.title}' (v{version.version})",
+        "output": data,
+        "lifeos_artifact": card,
+    }
+
+
+@tool(response_format="content_and_artifact")
+async def create_artifact(
+    title: str,
+    type: ArtifactType,
+    content: str,
+    runtime: ToolRuntime[AgentContext],
+    description: str | None = None,
+):
+    """Create an artifact: a standalone Markdown or HTML document shown in a side panel.
+
+    Use it for substantial content the user will read, keep or revise: reports,
+    plans, tables, comparisons, long write-ups (roughly 40+ lines), or an interactive
+    HTML page (charts, calculators, small tools). Don't use it for short answers.
+
+    type "html": one self-contained file. Scripts and styles may load only from
+    cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com; fetch/XHR and form posts
+    are blocked, so embed any data in the page.
+    """
+    async with async_session_factory() as db:
+        with _artifact_errors():
+            artifact, version = await artifact_service.create(
+                db,
+                runtime.context.user_id,
+                title=title,
+                type=ArtifactTypeEnum(type),
+                content=content,
+                description=description,
+                source=ArtifactSourceEnum.AGENT,
+                conversation_id=runtime.context.conversation_id,
+            )
+    return _artifact_result("Created", artifact, version, content)
+
+
+@tool(response_format="content_and_artifact")
+async def edit_artifact(
+    artifact_id: str, old_text: str, new_text: str, runtime: ToolRuntime[AgentContext]
+):
+    """Change part of an artifact: replace old_text, which must appear exactly once in
+    the current version, with new_text. Saves a new version.
+
+    Prefer this over rewrite_artifact for small changes. Copy old_text exactly,
+    with enough surrounding text to be unique. If the artifact wasn't created in
+    this conversation, call read_artifact first.
+    """
+    async with async_session_factory() as db:
+        with _artifact_errors():
+            artifact, version = await artifact_service.edit(
+                db,
+                runtime.context.user_id,
+                _parse_artifact_id(artifact_id),
+                old_text,
+                new_text,
+                created_by=ArtifactSourceEnum.AGENT,
+            )
+            found = await artifact_service.read(
+                db, runtime.context.user_id, artifact.id, version.version
+            )
+    return _artifact_result("Edited", artifact, version, found.content)
+
+
+@tool(response_format="content_and_artifact")
+async def rewrite_artifact(
+    artifact_id: str,
+    content: str,
+    runtime: ToolRuntime[AgentContext],
+    note: str | None = None,
+):
+    """Replace an artifact's whole content with a new version (older versions are kept).
+
+    Use it for large changes; for small ones use edit_artifact. note briefly says
+    what changed.
+    """
+    async with async_session_factory() as db:
+        with _artifact_errors():
+            artifact, version = await artifact_service.add_version(
+                db,
+                runtime.context.user_id,
+                _parse_artifact_id(artifact_id),
+                content,
+                created_by=ArtifactSourceEnum.AGENT,
+                note=note,
+            )
+    return _artifact_result("Rewrote", artifact, version, content)
+
+
+@tool(response_format="content_and_artifact")
+async def list_artifacts(
+    runtime: ToolRuntime[AgentContext], query: str | None = None, limit: int = 20
+):
+    """List the user's artifacts, most recently updated first.
+
+    query filters by title or description. Use it to find an artifact the user
+    mentions (e.g. "the daily briefing", "my budget page") before reading or editing it.
+    """
+    tz = runtime.context.timezone
+    async with async_session_factory() as db:
+        rows = await artifact_service.list_(
+            db, runtime.context.user_id, query=query, limit=max(1, min(limit, 50))
+        )
+    data = [
+        {
+            "id": str(a.id),
+            "title": a.title,
+            "type": a.type.value,
+            "source": a.source.value,
+            "current_version": a.current_version,
+            "updated_at": _local_iso(a.updated_at, tz),
+        }
+        for a in rows
+    ]
+    summary = f"{len(data)} artifact{'s' if len(data) != 1 else ''}"
+    if not data:
+        return "No artifacts match.", {"summary": summary, "output": []}
+    return json.dumps(data), {"summary": summary, "output": data}
+
+
+@tool(response_format="content_and_artifact")
+async def read_artifact(
+    artifact_id: str, runtime: ToolRuntime[AgentContext], version: int | None = None
+):
+    """Read an artifact's content (the current version unless version is given)."""
+    async with async_session_factory() as db:
+        with _artifact_errors():
+            found = await artifact_service.read(
+                db, runtime.context.user_id, _parse_artifact_id(artifact_id), version
+            )
+    a, v = found.artifact, found.version
+    content = found.content
+    if len(content) > ARTIFACT_READ_MAX_CHARS:
+        content = (
+            content[:ARTIFACT_READ_MAX_CHARS]
+            + f"\n…[truncated: {len(found.content)} chars in total; "
+            "use rewrite_artifact only if you have the whole content]"
+        )
+    header = json.dumps(
+        {
+            "id": str(a.id),
+            "title": a.title,
+            "type": a.type.value,
+            "version": v.version,
+            "current_version": a.current_version,
+        }
+    )
+    data = {"id": str(a.id), "title": a.title, "version": v.version}
+    return f"{header}\n\n{content}", {
+        "summary": f"Read '{a.title}' (v{v.version})",
+        "output": data,
+    }
+
+
 TOOLS = [
     search_documents,
     list_documents,
@@ -371,6 +590,11 @@ TOOLS = [
     list_scheduled_jobs,
     run_scheduled_job,
     set_scheduled_job_enabled,
+    create_artifact,
+    edit_artifact,
+    rewrite_artifact,
+    list_artifacts,
+    read_artifact,
 ]
 
 # Per-tool timeouts in seconds; image generation and job runs are much slower than DB tools.

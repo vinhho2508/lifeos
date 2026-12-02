@@ -16,3 +16,5 @@ class AgentContext:
     timezone: str
     platform: PlatformEnum
     run_id: uuid.UUID
+    # The chat the run belongs to; artifacts the agent creates link back to it.
+    conversation_id: uuid.UUID | None = None
