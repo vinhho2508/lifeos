@@ -13,6 +13,7 @@ TOOL_LABELS = {
     "rewrite_artifact": "Rewrote artifact",
     "list_artifacts": "Listed artifacts",
     "read_artifact": "Read artifact",
+    "fetch_url": "Read web page",
 }
 
 # Markdown artifacts carry a preview; Slack shows its first lines as a quote.

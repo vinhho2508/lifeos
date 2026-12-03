@@ -49,7 +49,7 @@ POST /chat/stream ─auth─▶ save user message ─▶ background run ──�
         │  model ──▶ tool calls? ──yes──▶ tools ──▶ results back to the model ──▶ repeat
         │                          no ──▶ final answer
         ├─ tools: search_documents · create_task · list_tasks · update_task · generate_image
-        │         · create/edit/rewrite/list/read_artifact
+        │         · create/edit/rewrite/list/read_artifact · fetch_url
         └─ middleware: time-aware system prompt (user timezone) · per-tool timeout + errors
                        returned to the model · 8-step cap · provider retry on 429/5xx
 ```

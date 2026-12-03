@@ -71,6 +71,7 @@ rewrite_artifact(artifact_id: str, content: str, note: str | None = None) -> {id
 list_artifacts(query: str | None = None, limit: int = 20)
     -> [{id, title, type, source, current_version, updated_at}]
 read_artifact(artifact_id: str, version: int | None = None) -> header JSON + content (model only)
+fetch_url(url: str) -> {url, title, chars, via}; the model gets header JSON + page markdown
 ```
 
 `user_id` is never a tool parameter. Dates in tool output are rendered in the user's timezone.
