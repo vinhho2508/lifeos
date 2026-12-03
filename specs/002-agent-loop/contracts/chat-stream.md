@@ -23,10 +23,11 @@ Missing or invalid → `401`. `GET /chat/history` uses the same auth.
 | ------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | `text`        | `delta`                                                                    | Appended to the current text block.                                                           |
 | `thinking`    | `delta`                                                                    | Provider reasoning, when available.                                                           |
-| `tool_call`   | `id`, `name`, `input`                                                      | Sent once the call's arguments are complete (not streamed partially).                         |
+| `tool_call`   | `id`, `name`, `input`                                                      | Sent once the call's arguments are complete (not streamed partially). String arguments over 1000 chars are shortened to a 200-char preview + `…[N chars]` (here and in the stored message). |
 | `tool_result` | `id`, `name`, `status` (`ok`/`error`), `summary`, `output`                 | `summary` is one human-readable line; `output` may be large. Slack shows `summary` only.      |
 | `citation`    | `document_id`, `chunk_text`, `source_name`, `page`?, `heading_path`?       | Sent after a `search_documents` result, one per chunk the model may cite.                     |
 | `image`       | `url`, `alt`                                                               | Sent after `generate_image` succeeds.                                                         |
+| `artifact`    | `id`, `version`, `title`, `artifact_type` (`markdown`/`html`), `url`, `preview`? | Sent after `create_artifact`/`edit_artifact`/`rewrite_artifact` succeeds. `url` opens the web view; `preview` (first 500 chars) only for Markdown. See `specs/004-artifacts`. |
 | `error`       | `message`, `retryable`                                                     | Sanitized; no stack traces or keys.                                                           |
 | `done`        | `run_id`, `stop_reason` (`end_turn`/`max_steps`/`error`), `steps`, `usage` | Always the last line. `usage` = `{input_tokens, output_tokens}` when the provider reports it. |
 
@@ -63,6 +64,14 @@ list_tasks(status: "TODO"|"WORKING"|"DONE" | None = None, overdue_only: bool = F
 update_task(task_id: str, status: ... | None = None, due_date: str | None = None, title: str | None = None)
     -> {id, title, status, due_date}
 generate_image(prompt: str) -> {url, alt}
+create_artifact(title: str, type: "markdown"|"html", content: str, description: str | None = None)
+    -> {id, version, title, type}
+edit_artifact(artifact_id: str, old_text: str, new_text: str) -> {id, version, title, type}
+rewrite_artifact(artifact_id: str, content: str, note: str | None = None) -> {id, version, title, type}
+list_artifacts(query: str | None = None, limit: int = 20)
+    -> [{id, title, type, source, current_version, updated_at}]
+read_artifact(artifact_id: str, version: int | None = None) -> header JSON + content (model only)
+fetch_url(url: str) -> {url, title, chars, via}; the model gets header JSON + page markdown
 ```
 
 `user_id` is never a tool parameter. Dates in tool output are rendered in the user's timezone.

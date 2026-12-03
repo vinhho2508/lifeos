@@ -42,8 +42,8 @@ from src.models.all_models import User, UserSettings  # noqa: E402
 
 OWNER_EMAIL = "owner@example.com"
 _TABLES = (
-    "document_chunks, documents, messages, conversations, tasks, user_settings, users, "
-    "cron_job_states"
+    "artifact_versions, artifacts, document_chunks, documents, messages, conversations, tasks, "
+    "user_settings, users, cron_job_states"
 )
 
 

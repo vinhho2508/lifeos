@@ -38,7 +38,7 @@ async def _resolve(host: str) -> list[str]:
     return [info[4][0] for info in infos]
 
 
-async def _check_public(host: str) -> None:
+async def check_public(host: str) -> None:
     try:
         addresses = await _resolve(host)
     except OSError:
@@ -55,7 +55,7 @@ async def fetch_url(url: str) -> Fetched:
         timeout=TIMEOUT, follow_redirects=False, headers={"User-Agent": USER_AGENT}
     ) as client:
         for _ in range(MAX_REDIRECTS + 1):
-            await _check_public(urlsplit(url).hostname)
+            await check_public(urlsplit(url).hostname)
             try:
                 async with client.stream("GET", url) as response:
                     if response.is_redirect:

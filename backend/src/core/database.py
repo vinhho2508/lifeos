@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     RAG_MAX_CHUNKS: int = 2000
     RAG_DIGEST_CONCURRENCY: int = 2
     RAG_MIN_SIMILARITY: float = 0.25
+    # Artifacts: Markdown/HTML documents, one file-store blob per version.
+    ARTIFACT_MAX_KB: int = 2048
+    ARTIFACT_CRON_KEEP_VERSIONS: int = 90
+    # Where the web app is served; links to artifacts from Slack/extension. No trailing slash.
+    PUBLIC_APP_URL: str = "http://localhost:5173"
     # TinyFish Search/Fetch (https://agent.tinyfish.ai/api-keys); empty disables it.
     TINYFISH_API_KEY: str = ""
     # Default timezone for cron schedules (e.g. Asia/Ho_Chi_Minh); jobs may override it.
@@ -72,7 +77,8 @@ _db_host = (
 )
 logger.info(f"Connecting to database at: ...@{_db_host}")
 
-engine = create_async_engine(settings.async_database_url)
+# pool_pre_ping replaces connections the server closed while they sat idle in the pool.
+engine = create_async_engine(settings.async_database_url, pool_pre_ping=True)
 async_session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
 

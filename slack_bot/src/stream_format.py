@@ -8,7 +8,35 @@ TOOL_LABELS = {
     "list_tasks": "Listed tasks",
     "update_task": "Updated task",
     "generate_image": "Generated image",
+    "create_artifact": "Created artifact",
+    "edit_artifact": "Edited artifact",
+    "rewrite_artifact": "Rewrote artifact",
+    "list_artifacts": "Listed artifacts",
+    "read_artifact": "Read artifact",
+    "fetch_url": "Read web page",
 }
+
+# Markdown artifacts carry a preview; Slack shows its first lines as a quote.
+PREVIEW_LINES = 6
+
+
+def _escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _artifact_text(event: dict) -> str:
+    title = _escape(event.get("title") or "Artifact")
+    version = event.get("version")
+    label = f"{title} (v{version})" if version else title
+    url = event.get("url")
+    lines = [f"📄 <{url}|{label}>" if url else f"📄 {label}"]
+    preview = [
+        line for line in (event.get("preview") or "").splitlines() if line.strip()
+    ]
+    lines += [f"> {_escape(line)}" for line in preview[:PREVIEW_LINES]]
+    if len(preview) > PREVIEW_LINES:
+        lines.append("> …")
+    return "\n" + "\n".join(lines) + "\n"
 
 
 def deltas_to_text(raw: str) -> str:
@@ -34,6 +62,8 @@ def deltas_to_text(raw: str) -> str:
             parts.append(
                 f"\n🖼️ <{event.get('url', '')}|{event.get('alt') or 'image'}>\n"
             )
+        elif kind == "artifact":
+            parts.append(_artifact_text(event))
         elif kind == "tool_call":
             pending_tools[event.get("id", "")] = event.get("name", "tool")
         elif kind == "tool_result":

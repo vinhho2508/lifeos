@@ -1,9 +1,10 @@
 from fastapi import APIRouter
 
-from src.api import auth, chat, cron_jobs, documents, settings, tasks
+from src.api import artifacts, auth, chat, cron_jobs, documents, settings, tasks
 
 api_router = APIRouter()
 
+api_router.include_router(artifacts.router, prefix="/artifacts", tags=["artifacts"])
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
 api_router.include_router(chat.router, prefix="/chat", tags=["chat"])
 api_router.include_router(cron_jobs.router, prefix="/cron-jobs", tags=["cron-jobs"])

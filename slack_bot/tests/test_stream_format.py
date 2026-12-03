@@ -61,3 +61,46 @@ def test_error_result_and_error_event():
         "⚠️ Updated task: no task with id x\n\n"
         "⚠️ The assistant failed (RateLimitError). Please try again."
     )
+
+
+def test_artifact_shows_link_and_markdown_preview():
+    raw = ndjson(
+        {"type": "tool_call", "id": "c1", "name": "create_artifact", "input": {}},
+        {
+            "type": "tool_result",
+            "id": "c1",
+            "status": "ok",
+            "summary": "Created 'Q&A <plan>' (v1)",
+        },
+        {
+            "type": "artifact",
+            "id": "a1",
+            "version": 1,
+            "title": "Q&A <plan>",
+            "artifact_type": "markdown",
+            "url": "https://lifeos.test/artifacts/a1?v=1",
+            "preview": "# Plan\n\n" + "\n".join(f"- step {i}" for i in range(1, 9)),
+        },
+        {"type": "text", "delta": "Here it is."},
+    )
+
+    assert deltas_to_text(raw) == (
+        "🔧 Created artifact: Created 'Q&A <plan>' (v1)\n\n"
+        "📄 <https://lifeos.test/artifacts/a1?v=1|Q&amp;A &lt;plan&gt; (v1)>\n"
+        "> # Plan\n> - step 1\n> - step 2\n> - step 3\n> - step 4\n> - step 5\n> …\n"
+        "Here it is."
+    )
+
+
+def test_html_artifact_has_link_only():
+    raw = ndjson(
+        {
+            "type": "artifact",
+            "id": "a1",
+            "version": 2,
+            "title": "Chart",
+            "artifact_type": "html",
+            "url": "https://lifeos.test/artifacts/a1?v=2",
+        },
+    )
+    assert deltas_to_text(raw) == "📄 <https://lifeos.test/artifacts/a1?v=2|Chart (v2)>"

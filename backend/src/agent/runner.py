@@ -28,6 +28,10 @@ from src.services.conversation_service import resolve_conversation, touch
 from src.services.settings_service import get_user_settings
 
 STORED_OUTPUT_MAX_CHARS = 4096
+# Tool-call arguments longer than this (e.g. an artifact's full HTML) are shortened in the
+# stream and the stored message; the run itself still gets the full arguments.
+TOOL_INPUT_MAX_CHARS = 1000
+TOOL_INPUT_PREVIEW_CHARS = 200
 
 # Strong references so background runs are not garbage-collected mid-flight.
 _background_runs: set[asyncio.Task] = set()
@@ -74,6 +78,16 @@ def _content_deltas(content: Any) -> list[dict]:
                 if text:
                     events.append({"type": "thinking", "delta": text})
     return events
+
+
+def _compact_input(args: dict) -> dict:
+    """Tool-call arguments for the UI and history, with long strings cut to a preview."""
+    out = {}
+    for key, value in (args or {}).items():
+        if isinstance(value, str) and len(value) > TOOL_INPUT_MAX_CHARS:
+            value = f"{value[:TOOL_INPUT_PREVIEW_CHARS]}…[{len(value)} chars]"
+        out[key] = value
+    return out
 
 
 def _stored_output(output: Any) -> Any:
@@ -125,6 +139,8 @@ class TurnRecorder:
             self.blocks.append({k: v for k, v in event.items()})
         elif kind == "image":
             self.blocks.append({"type": "image", "url": event["url"], "alt": event.get("alt", "")})
+        elif kind == "artifact":
+            self.blocks.append({k: v for k, v in event.items()})
 
     @property
     def plain_text(self) -> str:
@@ -167,6 +183,8 @@ def _tool_result_events(message: ToolMessage) -> list[dict]:
         )
     if image := artifact.get("image"):
         events.append({"type": "image", "url": image["url"], "alt": image.get("alt", "")})
+    if card := artifact.get("lifeos_artifact"):
+        events.append({"type": "artifact", **card})
     return events
 
 
@@ -244,7 +262,7 @@ async def _execute(
                                     "type": "tool_call",
                                     "id": call["id"],
                                     "name": call["name"],
-                                    "input": call["args"],
+                                    "input": _compact_input(call["args"]),
                                 }
                             )
                 elif node == "tools":
@@ -329,7 +347,11 @@ async def start_run(
         db.add(assistant_message)
         await db.commit()
         context = AgentContext(
-            user_id=user_id, timezone=user_settings.timezone, platform=platform, run_id=run.run_id
+            user_id=user_id,
+            timezone=user_settings.timezone,
+            platform=platform,
+            run_id=run.run_id,
+            conversation_id=conversation.id,
         )
         model = build_model(user_settings)
 

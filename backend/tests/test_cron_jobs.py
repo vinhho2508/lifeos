@@ -155,7 +155,7 @@ async def test_every_registered_job_returns_a_result_shape():
     names = {job.name for job in cron_service.jobs()}
     assert {"daily_news_digest", "daily_task_digest", "hourly_task_reminder"} <= names
     hidden = {job.name for job in cron_service.jobs() if not job.agent_visible}
-    assert hidden == {"prune_agent_checkpoints", "rag_digest_sweep"}
+    assert hidden == {"prune_agent_checkpoints", "prune_artifact_versions", "rag_digest_sweep"}
 
 
 # --- REST API -------------------------------------------------------------------

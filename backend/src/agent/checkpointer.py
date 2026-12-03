@@ -30,6 +30,9 @@ async def open_checkpointer() -> None:
         min_size=1,
         max_size=2,
         open=False,
+        # Test connections on checkout: Postgres (or Docker's network after the machine
+        # sleeps) drops idle ones, and a dead connection failed the whole agent run.
+        check=AsyncConnectionPool.check_connection,
         kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
     )
     await _pool.open()

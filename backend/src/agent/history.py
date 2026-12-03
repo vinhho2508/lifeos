@@ -78,7 +78,8 @@ def assistant_blocks_to_messages(blocks: list[dict]) -> list[BaseMessage]:
             calls.append(block)
         elif kind == "tool_result" and block.get("id"):
             results[block["id"]] = block
-        # thinking, image and citation blocks are UI-only and not replayed
+        # thinking, image, citation and artifact blocks are UI-only and not replayed;
+        # the tool_result already gives the model an artifact's id and version
     flush()
     return out
 

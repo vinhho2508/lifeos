@@ -16,6 +16,8 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -203,3 +205,75 @@ class CronJobState(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+
+
+class ArtifactTypeEnum(enum.Enum):
+    MARKDOWN = "markdown"
+    HTML = "html"
+
+
+class ArtifactSourceEnum(enum.Enum):
+    AGENT = "agent"
+    MANUAL = "manual"
+    CRON = "cron"
+
+
+# Stored as VARCHAR (not a native PG enum) so new artifact types need no ALTER TYPE.
+def _str_enum(enum_cls: type[enum.Enum]) -> Enum:
+    return Enum(enum_cls, native_enum=False, length=20)
+
+
+class Artifact(Base):
+    """A viewable Markdown/HTML document; content lives in the file store, one blob per version."""
+
+    __tablename__ = "artifacts"
+    __table_args__ = (
+        Index(
+            "uq_artifacts_user_cron_job",
+            "user_id",
+            "cron_job_name",
+            unique=True,
+            postgresql_where=text("cron_job_name IS NOT NULL"),
+        ),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[Optional[str]] = mapped_column(String(500))
+    type: Mapped[ArtifactTypeEnum] = mapped_column(_str_enum(ArtifactTypeEnum))
+    source: Mapped[ArtifactSourceEnum] = mapped_column(_str_enum(ArtifactSourceEnum))
+    source_conversation_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL")
+    )
+    # Set for artifacts a cron job keeps updating (one artifact per job, a version per run).
+    cron_job_name: Mapped[Optional[str]] = mapped_column(String(100))
+    current_version: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    versions: Mapped[List["ArtifactVersion"]] = relationship(
+        back_populates="artifact",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="ArtifactVersion.version",
+    )
+
+
+class ArtifactVersion(Base):
+    """One immutable version of an artifact. Edits and restores always add a new version."""
+
+    __tablename__ = "artifact_versions"
+    __table_args__ = (UniqueConstraint("artifact_id", "version", name="uq_artifact_version"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    artifact_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("artifacts.id", ondelete="CASCADE"), index=True
+    )
+    version: Mapped[int] = mapped_column(Integer)
+    storage_key: Mapped[str] = mapped_column(String(512))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[ArtifactSourceEnum] = mapped_column(_str_enum(ArtifactSourceEnum))
+    note: Mapped[Optional[str]] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    artifact: Mapped["Artifact"] = relationship(back_populates="versions")
