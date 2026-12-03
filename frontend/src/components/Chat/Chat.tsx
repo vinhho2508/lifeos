@@ -21,9 +21,16 @@ interface ChatProps {
   onConversationCreated?: (id: string) => void
   /** Called when a turn finishes, so the list can refresh its auto-title/order. */
   onTurnComplete?: () => void
+  /** Called when the live response creates or changes an artifact (opens the panel). */
+  onArtifact?: (artifact: { id: string; version: number }) => void
 }
 
-const Chat: React.FC<ChatProps> = ({ conversationId, onConversationCreated, onTurnComplete }) => {
+const Chat: React.FC<ChatProps> = ({
+  conversationId,
+  onConversationCreated,
+  onTurnComplete,
+  onArtifact,
+}) => {
   const activeIdRef = useRef<string | undefined>(conversationId)
   const createdIdRef = useRef<string | undefined>(undefined)
   const [messages, setMessages] = useState<Message[]>([])
@@ -136,6 +143,9 @@ const Chat: React.FC<ChatProps> = ({ conversationId, onConversationCreated, onTu
             if (!line.trim()) continue
             try {
               const delta: ContentDelta = JSON.parse(line)
+              if (delta.type === 'artifact' && delta.id && delta.version) {
+                onArtifact?.({ id: delta.id, version: delta.version })
+              }
               setMessages((prev) => {
                 const next = [...prev]
                 const lastMsg = next[next.length - 1]
@@ -173,7 +183,7 @@ const Chat: React.FC<ChatProps> = ({ conversationId, onConversationCreated, onTu
       setHasReceivedFirstToken(false)
       onTurnComplete?.()
     }
-  }, [input, isStreaming, onConversationCreated, onTurnComplete])
+  }, [input, isStreaming, onConversationCreated, onTurnComplete, onArtifact])
 
   // Determine if we should show the global thinking indicator:
   // streaming is active and no first token yet
@@ -319,6 +329,19 @@ function applyDelta(blocks: ContentBlock[], delta: ContentDelta): ContentBlock[]
       })
       break
     }
+    case 'artifact': {
+      if (!delta.id || !delta.version) break
+      next.push({
+        type: 'artifact',
+        id: delta.id,
+        version: delta.version,
+        title: delta.title || 'Artifact',
+        artifact_type: delta.artifact_type || 'markdown',
+        url: delta.url,
+        preview: delta.preview,
+      })
+      break
+    }
     case 'error': {
       next.push({ type: 'error', message: delta.message || 'Something went wrong.' })
       break
@@ -349,6 +372,8 @@ function blocksToText(blocks: ContentBlock[]): string {
           return `\n[Tool: ${b.name}]\n`
         case 'tool_result':
           return `\n[Result: ${b.summary}]\n`
+        case 'artifact':
+          return `\n[Artifact: ${b.title}]\n`
         default:
           return ''
       }

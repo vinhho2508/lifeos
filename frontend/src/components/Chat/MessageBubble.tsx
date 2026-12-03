@@ -5,6 +5,7 @@ import TextBlock from './ContentBlocks/TextBlock'
 import ThinkingBlock from './ContentBlocks/ThinkingBlock'
 import ImageBlock from './ContentBlocks/ImageBlock'
 import ToolStepBlock from './ContentBlocks/ToolStepBlock'
+import ArtifactCard from './ContentBlocks/ArtifactCard'
 import ThinkingAnimation from './ThinkingAnimation'
 
 interface MessageBubbleProps {
@@ -44,6 +45,8 @@ const ContentBlockRenderer: React.FC<ContentBlockRendererProps> = ({
     case 'tool_result':
       // Rendered inside the card of its tool_call.
       return null
+    case 'artifact':
+      return <ArtifactCard block={block} />
     case 'error':
       return (
         <Alert status="danger" className="my-1">

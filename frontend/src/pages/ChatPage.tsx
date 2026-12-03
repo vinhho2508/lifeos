@@ -4,6 +4,8 @@ import { History } from 'lucide-react'
 import Chat from '../components/Chat/Chat'
 import ConversationList from '../components/Chat/ConversationList'
 import Page from '@/components/Layout/Page'
+import ArtifactPanel, { OpenArtifact } from '@/components/Artifacts/ArtifactPanel'
+import { OpenArtifactContext } from '@/components/Artifacts/openArtifactContext'
 
 const ChatPage: React.FC = () => {
   const { conversationId } = useParams<{ conversationId?: string }>()
@@ -11,6 +13,7 @@ const ChatPage: React.FC = () => {
   const [refreshKey, setRefreshKey] = useState(0)
   const [chatKey, setChatKey] = useState(0)
   const [showList, setShowList] = useState(false)
+  const [artifact, setArtifact] = useState<OpenArtifact | null>(null)
   // A conversation the open Chat just created: navigating to it must not remount (and
   // so interrupt) the stream that is about to start.
   const createdRef = useRef<string | null>(null)
@@ -19,6 +22,7 @@ const ChatPage: React.FC = () => {
     if (conversationId && conversationId === createdRef.current) return
     createdRef.current = null
     setChatKey((k) => k + 1)
+    setArtifact(null)
   }, [conversationId])
 
   const onCreated = useCallback(
@@ -29,6 +33,7 @@ const ChatPage: React.FC = () => {
     [navigate],
   )
   const onTurnComplete = useCallback(() => setRefreshKey((k) => k + 1), [])
+  const closeArtifact = useCallback(() => setArtifact(null), [])
   const open = (path: string) => {
     setShowList(false)
     navigate(path)
@@ -38,7 +43,7 @@ const ChatPage: React.FC = () => {
     <Page
       title="Chat"
       description="Ask anything, or have LifeOS manage your tasks and notes."
-      width="max-w-5xl"
+      width={artifact ? 'max-w-none' : 'max-w-5xl'}
       fill
       actions={
         <button
@@ -51,27 +56,33 @@ const ChatPage: React.FC = () => {
         </button>
       }
     >
-      <div className="flex min-h-0 flex-1 gap-6">
-        <aside
-          className={`${showList ? 'flex' : 'hidden'} w-full shrink-0 flex-col md:flex md:w-56`}
-        >
-          <ConversationList
-            activeId={conversationId}
-            refreshKey={refreshKey}
-            onSelect={(id) => open(`/chat/${id}`)}
-            onNew={() => open('/chat')}
-            onDeletedActive={() => open('/chat')}
-          />
-        </aside>
-        <div className={`${showList ? 'hidden' : 'flex'} min-h-0 min-w-0 flex-1 flex-col md:flex`}>
-          <Chat
-            key={chatKey}
-            conversationId={conversationId}
-            onConversationCreated={onCreated}
-            onTurnComplete={onTurnComplete}
-          />
+      <OpenArtifactContext.Provider value={setArtifact}>
+        <div className="flex min-h-0 flex-1 gap-6">
+          <aside
+            className={`${showList ? 'flex' : 'hidden'} w-full shrink-0 flex-col md:flex md:w-56`}
+          >
+            <ConversationList
+              activeId={conversationId}
+              refreshKey={refreshKey}
+              onSelect={(id) => open(`/chat/${id}`)}
+              onNew={() => open('/chat')}
+              onDeletedActive={() => open('/chat')}
+            />
+          </aside>
+          <div
+            className={`${showList ? 'hidden' : 'flex'} min-h-0 min-w-0 flex-1 flex-col md:flex`}
+          >
+            <Chat
+              key={chatKey}
+              conversationId={conversationId}
+              onConversationCreated={onCreated}
+              onTurnComplete={onTurnComplete}
+              onArtifact={setArtifact}
+            />
+          </div>
+          {artifact && <ArtifactPanel artifact={artifact} onClose={closeArtifact} />}
         </div>
-      </div>
+      </OpenArtifactContext.Provider>
     </Page>
   )
 }

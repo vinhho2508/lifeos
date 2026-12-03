@@ -8,6 +8,8 @@ import KnowledgeBasePage from './pages/KnowledgeBasePage'
 import Layout from './components/Layout/Layout'
 import SettingsPage from './pages/SettingsPage'
 import ScheduledJobsPage from './pages/ScheduledJobsPage'
+import ArtifactsPage from './pages/ArtifactsPage'
+import ArtifactPage from './pages/ArtifactPage'
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const token = localStorage.getItem('token')
@@ -35,6 +37,8 @@ function App() {
             <Route index element={<Navigate to="/chat" replace />} />
             <Route path="chat/:conversationId?" element={<ChatPage />} />
             <Route path="tasks" element={<TasksPage />} />
+            <Route path="artifacts" element={<ArtifactsPage />} />
+            <Route path="artifacts/:id" element={<ArtifactPage />} />
             <Route path="knowledge-base" element={<KnowledgeBasePage />} />
             <Route path="scheduled-jobs" element={<ScheduledJobsPage />} />
             <Route path="settings" element={<SettingsPage />} />

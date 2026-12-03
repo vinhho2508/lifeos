@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/artifact`
 **Created**: 2026-12-02
-**Status**: Phases 1–2 implemented
+**Status**: Phases 1–3 implemented
 **Input**: "I want this app to support store / view artifact like Claude artifact or relevant", settled through a design interview (decisions below).
 
 Delivered in **four phases** (one PR each, or one stacked series): backend + storage → agent tools → web UI → cron + other clients.
@@ -178,12 +178,16 @@ Mirrors the existing `image` event:
   - Markdown: `ReactMarkdown` + `remarkGfm` + the code renderer `TextBlock` uses (extract a shared `markdownComponents`). **No `rehype-raw`**, so raw HTML inside Markdown stays inert.
   - HTML: `<iframe sandbox="allow-scripts" srcdoc={wrap(content)} referrerPolicy="no-referrer" />`, where `wrap` puts the CSP meta tag first in `<head>` (creating `<head>` if missing):
     ```
-    default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com;
+    default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com;
     style-src 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://fonts.googleapis.com;
-    font-src https://fonts.gstatic.com data:; img-src data: blob: https:; connect-src 'none'; form-action 'none'; base-uri 'none'
+    font-src https://fonts.gstatic.com data:; img-src data: blob: https:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'
     ```
     No `allow-same-origin`, `allow-popups`, `allow-top-navigation` or `allow-forms`. A meta CSP the artifact adds itself can only make things stricter.
   - Never `dangerouslySetInnerHTML` for artifact HTML.
+  - **The meta tag goes at the very start** (after a leading doctype only), never after a searched-for `<head>`: that tag could sit inside a comment (`<!-- <head> -->`), which would comment the policy out. Implemented in `components/Artifacts/sandbox.ts`.
+  - `'unsafe-eval'` is allowed because common chart/templating libraries need it; it stays inside the opaque-origin sandbox.
+  - The opaque origin also means `localStorage`/`sessionStorage`/cookies throw inside artifacts; the `create_artifact` docstring tells the model.
+  - **Verified in headless Chrome** (harness built from the real `sandbox.ts`): fetch blocked by `connect-src`, a non-allowlisted script blocked, Chart.js from jsdelivr loads, parent `localStorage` unreachable (`SecurityError`, origin `null`), and both the comment-`<head>` trick and an artifact declaring its own permissive CSP stay blocked.
 - **`ArtifactViewer`**: header (title, version picker `v3 · 2 Dec 07:00 · cron`, Preview/Source toggle, Copy, Download, Open full page, Restore when viewing an old version), body = renderer or `<pre>` source. "Edit" switches Source to a textarea; Save → `POST /versions`.
 - **`ArtifactPanel`**: right-hand, resizable (drag handle, width saved in localStorage), close button, wraps `ArtifactViewer`. On narrow screens it's a full-screen overlay.
 - **`ArtifactBlock`** (in `Chat/ContentBlocks/`): a card with icon by type, title, "v2", click → open panel. `MessageBubble` renders it.

@@ -446,7 +446,8 @@ async def create_artifact(
 
     type "html": one self-contained file. Scripts and styles may load only from
     cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com; fetch/XHR and form posts
-    are blocked, so embed any data in the page.
+    are blocked, so embed any data in the page. localStorage, sessionStorage and
+    cookies are unavailable (they throw), so keep state in JavaScript variables.
     """
     async with async_session_factory() as db:
         with _artifact_errors():

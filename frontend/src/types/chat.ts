@@ -39,6 +39,17 @@ export interface ToolResultBlock {
   output: unknown
 }
 
+/** An artifact the agent created or changed; opens the artifact panel (specs/004-artifacts). */
+export interface ArtifactBlock {
+  type: 'artifact'
+  id: string
+  version: number
+  title: string
+  artifact_type: 'markdown' | 'html'
+  url?: string
+  preview?: string
+}
+
 export interface ErrorBlock {
   type: 'error'
   message: string
@@ -51,6 +62,7 @@ export type ContentBlock =
   | CitationBlock
   | ToolCallBlock
   | ToolResultBlock
+  | ArtifactBlock
   | ErrorBlock
 
 export interface Message {
@@ -77,6 +89,10 @@ export interface ContentDelta {
   summary?: string
   output?: unknown
   message?: string
+  version?: number
+  title?: string
+  artifact_type?: 'markdown' | 'html'
+  preview?: string
   stop_reason?: 'end_turn' | 'max_steps' | 'error'
 }
 
