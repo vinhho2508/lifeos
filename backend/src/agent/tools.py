@@ -477,11 +477,14 @@ async def rewrite_artifact(
     content: str,
     runtime: ToolRuntime[AgentContext],
     note: str | None = None,
+    type: ArtifactType | None = None,
 ):
     """Replace an artifact's whole content with a new version (older versions are kept).
 
     Use it for large changes; for small ones use edit_artifact. note briefly says
-    what changed.
+    what changed. To convert between Markdown and HTML, pass the new type with the
+    whole content written in that format (HTML follows create_artifact's rules);
+    omit type to keep the current format.
     """
     async with async_session_factory() as db:
         with _artifact_errors():
@@ -492,6 +495,7 @@ async def rewrite_artifact(
                 content,
                 created_by=ArtifactSourceEnum.AGENT,
                 note=note,
+                type=ArtifactTypeEnum(type) if type else None,
             )
     return _artifact_result("Rewrote", artifact, version, content)
 

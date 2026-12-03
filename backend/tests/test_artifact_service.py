@@ -10,6 +10,7 @@ from src.models.all_models import ArtifactSourceEnum, ArtifactTypeEnum, Conversa
 from src.services import artifact_service as svc
 
 MD = ArtifactTypeEnum.MARKDOWN
+HTML = ArtifactTypeEnum.HTML
 AGENT = ArtifactSourceEnum.AGENT
 
 
@@ -196,3 +197,33 @@ async def test_prune_keeps_newest_cron_versions_only(owner):
     assert manual_kept == [4, 3, 2, 1]
     assert not _blob(f"artifacts/{artifact.id}/v1/index.md").exists()
     assert (await _read(owner, artifact.id)).content == "day 4"
+
+
+async def test_add_version_can_switch_format_and_restore_switches_back(owner):
+    artifact, v1 = await _create(owner, "# Report")
+    async with async_session_factory() as db:
+        artifact, v2 = await svc.add_version(
+            db, owner.id, artifact.id, "<h1>Report</h1>", created_by=AGENT, type=HTML
+        )
+
+    assert artifact.type == HTML
+    assert v2.storage_key == f"artifacts/{artifact.id}/v2/index.html"
+    assert svc.version_type(v1) == MD
+    assert svc.version_type(v2) == HTML
+    assert (await _read(owner, artifact.id)).artifact.type == HTML
+
+    async with async_session_factory() as db:
+        artifact, v3 = await svc.restore(db, owner.id, artifact.id, 1)
+    assert artifact.type == MD
+    assert v3.storage_key.endswith("/v3/index.md")
+    assert (await _read(owner, artifact.id)).content == "# Report"
+
+
+async def test_same_content_in_a_new_format_is_a_new_version(owner):
+    artifact, _ = await _create(owner, "plain text")
+    async with async_session_factory() as db:
+        artifact, v2 = await svc.add_version(
+            db, owner.id, artifact.id, "plain text", created_by=AGENT, type=HTML
+        )
+    assert v2.version == 2
+    assert artifact.type == HTML

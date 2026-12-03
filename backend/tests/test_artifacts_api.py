@@ -71,6 +71,26 @@ async def test_versions_restore_and_rename(client, auth_headers):
     assert missing.status_code == 404
 
 
+async def test_new_version_can_switch_format(client, auth_headers):
+    created = await _create(client, auth_headers)
+    base = f"/artifacts/{created['id']}"
+
+    switched = await client.post(
+        f"{base}/versions",
+        json={"content": "<h1>Report</h1>", "type": "html"},
+        headers=auth_headers,
+    )
+    assert switched.status_code == 201
+    body = switched.json()
+    assert body["type"] == "html"
+    assert {v["version"]: v["type"] for v in body["versions"]} == {1: "markdown", 2: "html"}
+
+    old = (await client.get(f"{base}/content?version=1", headers=auth_headers)).json()
+    new = (await client.get(f"{base}/content", headers=auth_headers)).json()
+    assert old["type"] == "markdown"
+    assert new["type"] == "html"
+
+
 async def test_upload_detects_type_from_extension(client, auth_headers):
     files = {"file": ("page.html", b"<h1>Hi</h1>", "text/html")}
     response = await client.post("/artifacts/upload", files=files, headers=auth_headers)

@@ -69,6 +69,18 @@ def storage_key(artifact_id: uuid.UUID, version: int, type_: ArtifactTypeEnum) -
     return f"artifacts/{artifact_id}/v{version}/{_FILES[type_][0]}"
 
 
+def version_type(version: ArtifactVersion) -> ArtifactTypeEnum:
+    """A version's own format, from its file name.
+
+    An artifact can switch between Markdown and HTML (artifact.type is the current
+    version's format), so older versions must be rendered by their own type.
+    """
+    for type_, (name, _mime) in _FILES.items():
+        if version.storage_key.endswith("/" + name):
+            return type_
+    raise ValueError(f"Unknown artifact file: {version.storage_key}")
+
+
 def artifact_url(artifact_id: uuid.UUID, version: int | None = None) -> str:
     """Link to the artifact's page in the web app (for Slack and the extension)."""
     url = f"{settings.PUBLIC_APP_URL.rstrip('/')}/artifacts/{artifact_id}"
@@ -151,16 +163,22 @@ async def _append(
     *,
     created_by: ArtifactSourceEnum,
     note: str | None,
+    type: ArtifactTypeEnum | None = None,
 ) -> ArtifactVersion:
-    """Add the next version to a locked artifact and commit. Unchanged content adds none."""
+    """Add the next version to a locked artifact and commit. Unchanged content adds none.
+
+    type switches the artifact's format (Markdown <-> HTML) from this version on.
+    """
     data = _encode(content)
     digest = _sha256(data)
+    new_type = type or artifact.type
     if artifact.current_version:
         current = await _version(db, artifact.id, artifact.current_version)
-        if current.sha256 == digest:
+        if current.sha256 == digest and new_type == artifact.type:
             await db.commit()  # release the row lock
             return current
 
+    artifact.type = new_type
     number = artifact.current_version + 1
     key = storage_key(artifact.id, number, artifact.type)
     try:
@@ -228,9 +246,11 @@ async def add_version(
     *,
     created_by: ArtifactSourceEnum,
     note: str | None = None,
+    type: ArtifactTypeEnum | None = None,
 ) -> tuple[Artifact, ArtifactVersion]:
+    """Add a version with new content; type, when given, also changes the format."""
     artifact = await _owned(db, user_id, artifact_id, lock=True)
-    version = await _append(db, artifact, content, created_by=created_by, note=note)
+    version = await _append(db, artifact, content, created_by=created_by, note=note, type=type)
     return artifact, version
 
 
@@ -280,7 +300,12 @@ async def restore(
     old = await _version(db, artifact.id, version)
     content = await _load(old.storage_key)
     new = await _append(
-        db, artifact, content, created_by=created_by, note=f"Restored from v{version}"
+        db,
+        artifact,
+        content,
+        created_by=created_by,
+        note=f"Restored from v{version}",
+        type=version_type(old),  # an old version comes back in its own format
     )
     return artifact, new
 

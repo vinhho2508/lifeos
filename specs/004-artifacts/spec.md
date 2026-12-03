@@ -53,7 +53,7 @@ class Artifact(Base):
     user_id: uuid FK users.id, index
     title: str(200)
     description: str(500) | None
-    type: ArtifactTypeEnum               # fixed at creation; a new type means a new artifact
+    type: ArtifactTypeEnum               # the current version's format; a new version may switch it (see below)
     source: ArtifactSourceEnum
     source_conversation_id: uuid | None  FK conversations.id ON DELETE SET NULL
     cron_job_name: str(100) | None       # unique (user_id, cron_job_name) where not null
@@ -76,6 +76,15 @@ class ArtifactVersion(Base):
 - **Restoring** v3 creates a new version whose content is v3's, with `note="Restored from v3"`. History is never rewritten.
 - **Version numbers are allocated** with `SELECT … FOR UPDATE` on the artifact row, so concurrent writes (a cron run while you edit) can't collide.
 - **Blob first, then row**: write the blob, then commit the row. If the commit fails, delete the blob (best effort). An orphaned blob is harmless; a row without a blob is not.
+
+## Switching format (Markdown ↔ HTML)
+
+Added after launch. A new version may change an artifact's format, e.g. when the user asks the agent to turn a Markdown report into an HTML page. Before this, `rewrite_artifact` stored HTML under a Markdown artifact and it was rendered as Markdown.
+
+- `artifact.type` is the **current** version's format. Each version's own format comes from its file name (`index.md` / `index.html`, via `artifact_service.version_type`), so no migration was needed.
+- `add_version(..., type=)`, `POST /artifacts/{id}/versions {type?}` and `rewrite_artifact(type?)` switch the format. `restore` brings an old version back in its own format. The same content in a new format still adds a version.
+- `GET /content` returns the version's `type`, and every entry in `versions[]` carries `type`. The viewer renders, labels and downloads by the **shown** version's type, and a hand edit is saved in that version's format.
+- `edit_artifact` never changes the format.
 
 ## Backend
 
