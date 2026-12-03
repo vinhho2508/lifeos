@@ -84,7 +84,8 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
       <div
         className={
           isUser
-            ? 'max-w-[85%] rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-sm text-accent-foreground'
+            ? // Links default to the accent colour, which would vanish on the accent bubble.
+              'max-w-[85%] break-words rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-sm text-accent-foreground [&_a]:text-current'
             : 'w-full min-w-0 text-sm leading-relaxed text-foreground'
         }
       >

@@ -77,7 +77,8 @@ _db_host = (
 )
 logger.info(f"Connecting to database at: ...@{_db_host}")
 
-engine = create_async_engine(settings.async_database_url)
+# pool_pre_ping replaces connections the server closed while they sat idle in the pool.
+engine = create_async_engine(settings.async_database_url, pool_pre_ping=True)
 async_session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
 
