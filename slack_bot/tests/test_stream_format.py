@@ -104,3 +104,30 @@ def test_html_artifact_has_link_only():
         },
     )
     assert deltas_to_text(raw) == "📄 <https://lifeos.test/artifacts/a1?v=2|Chart (v2)>"
+
+
+def test_subagent_steps_collapse_into_the_delegate_line():
+    raw = ndjson(
+        {"type": "tool_call", "id": "d1", "name": "delegate_task", "input": {"brief": "b"}},
+        {"type": "tool_call", "id": "s1", "name": "fetch_url", "parent_id": "d1"},
+        {
+            "type": "tool_result",
+            "id": "s1",
+            "name": "fetch_url",
+            "status": "ok",
+            "summary": "Read Example",
+            "parent_id": "d1",
+        },
+    )
+    assert deltas_to_text(raw) == "⏳ Ran subtask…"
+
+    raw += ndjson(
+        {
+            "type": "tool_result",
+            "id": "d1",
+            "name": "delegate_task",
+            "status": "ok",
+            "summary": "Done in 2 steps · 1 tool call",
+        },
+    )
+    assert deltas_to_text(raw) == "🔧 Ran subtask: Done in 2 steps · 1 tool call"

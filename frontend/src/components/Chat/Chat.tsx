@@ -314,6 +314,7 @@ function applyDelta(blocks: ContentBlock[], delta: ContentDelta): ContentBlock[]
         id: delta.id || '',
         name: delta.name || 'tool',
         input: delta.input || {},
+        ...(delta.parent_id ? { parent_id: delta.parent_id } : {}),
       })
       break
     }
@@ -326,6 +327,7 @@ function applyDelta(blocks: ContentBlock[], delta: ContentDelta): ContentBlock[]
         status: delta.status || 'ok',
         summary: delta.summary || '',
         output: delta.output ?? null,
+        ...(delta.parent_id ? { parent_id: delta.parent_id } : {}),
       })
       break
     }
@@ -369,9 +371,9 @@ function blocksToText(blocks: ContentBlock[]): string {
         case 'citation':
           return `\n[Source: ${b.source_name}]\n`
         case 'tool_call':
-          return `\n[Tool: ${b.name}]\n`
+          return b.parent_id ? '' : `\n[Tool: ${b.name}]\n`
         case 'tool_result':
-          return `\n[Result: ${b.summary}]\n`
+          return b.parent_id ? '' : `\n[Result: ${b.summary}]\n`
         case 'artifact':
           return `\n[Artifact: ${b.title}]\n`
         default:

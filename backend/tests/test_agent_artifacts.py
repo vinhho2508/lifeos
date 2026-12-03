@@ -5,8 +5,8 @@ import uuid
 
 from langchain_core.messages import AIMessage, ToolMessage
 
+from src.agent.events import TOOL_INPUT_MAX_CHARS
 from src.agent.history import assistant_blocks_to_messages
-from src.agent.runner import TOOL_INPUT_MAX_CHARS
 from src.core.database import async_session_factory, settings
 from src.models.all_models import ArtifactSourceEnum, ArtifactTypeEnum, Conversation
 from src.services import artifact_service
@@ -116,6 +116,37 @@ async def test_edit_and_rewrite_add_versions(owner, monkeypatch):
     assert cards[0]["preview"] == "# Plan\n\ncolor: blue"
     assert await _content(owner, artifact.id, 2) == "# Plan\n\ncolor: blue"
     assert await _content(owner, artifact.id) == "# Plan v3"
+
+
+async def test_rewrite_can_convert_markdown_to_html(owner, monkeypatch):
+    async with async_session_factory() as db:
+        artifact, _ = await artifact_service.create(
+            db,
+            owner.id,
+            title="Plan",
+            type=ArtifactTypeEnum.MARKDOWN,
+            content="# Plan",
+            source=ArtifactSourceEnum.MANUAL,
+        )
+    html = "<!DOCTYPE html><html><body><h1>Plan</h1></body></html>"
+    use_script(
+        monkeypatch,
+        call("rewrite_artifact", "c1", artifact_id=str(artifact.id), content=html, type="html"),
+        AIMessage(content="Converted."),
+    )
+
+    events = await run_turn(owner, "make it an html page")
+
+    [card] = [e for e in events if e["type"] == "artifact"]
+    assert card["artifact_type"] == "html"
+    assert "preview" not in card
+    async with async_session_factory() as db:
+        found = await artifact_service.read(db, owner.id, artifact.id)
+        old = await artifact_service.read(db, owner.id, artifact.id, 1)
+    assert found.artifact.type == ArtifactTypeEnum.HTML
+    assert found.content == html
+    assert artifact_service.version_type(found.version) == ArtifactTypeEnum.HTML
+    assert artifact_service.version_type(old.version) == ArtifactTypeEnum.MARKDOWN
 
 
 async def test_edit_mismatch_is_a_tool_error(owner, monkeypatch):

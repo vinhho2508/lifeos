@@ -477,11 +477,14 @@ async def rewrite_artifact(
     content: str,
     runtime: ToolRuntime[AgentContext],
     note: str | None = None,
+    type: ArtifactType | None = None,
 ):
     """Replace an artifact's whole content with a new version (older versions are kept).
 
     Use it for large changes; for small ones use edit_artifact. note briefly says
-    what changed.
+    what changed. To convert between Markdown and HTML, pass the new type with the
+    whole content written in that format (HTML follows create_artifact's rules);
+    omit type to keep the current format.
     """
     async with async_session_factory() as db:
         with _artifact_errors():
@@ -492,6 +495,7 @@ async def rewrite_artifact(
                 content,
                 created_by=ArtifactSourceEnum.AGENT,
                 note=note,
+                type=ArtifactTypeEnum(type) if type else None,
             )
     return _artifact_result("Rewrote", artifact, version, content)
 
@@ -612,5 +616,8 @@ TOOL_TIMEOUTS = {
     # TinyFish renders the page in a browser (up to 120 s), then a direct fetch may follow.
     "fetch_url": 150.0,
     "run_scheduled_job": JOB_WAIT_SECONDS + 10,
+    # A whole subagent run (subagent.py). Above every subagent tool's own timeout, so a
+    # slow page read fails inside the subagent rather than killing the subtask.
+    "delegate_task": 300.0,
 }
 DEFAULT_TOOL_TIMEOUT = 20.0

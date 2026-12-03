@@ -18,6 +18,8 @@ export interface Artifact {
 
 export interface ArtifactVersion {
   version: number
+  /** This version's own format; an artifact can switch between Markdown and HTML. */
+  type: ArtifactType
   size_bytes: number
   created_by: ArtifactSource
   note: string | null
@@ -77,8 +79,10 @@ export async function saveArtifactVersion(
   id: string,
   content: string,
   note?: string,
+  /** Format of the new version; the artifact's current format when omitted. */
+  type?: ArtifactType,
 ): Promise<ArtifactDetail> {
-  const { data } = await api.post(`/artifacts/${id}/versions`, { content, note })
+  const { data } = await api.post(`/artifacts/${id}/versions`, { content, note, type })
   return data
 }
 

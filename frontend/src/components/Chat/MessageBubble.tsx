@@ -1,6 +1,6 @@
 import React from 'react'
 import { Alert, Chip } from '@heroui/react'
-import { ContentBlock, Message, ToolResultBlock } from '@/types/chat'
+import { ContentBlock, Message, ToolCallBlock, ToolResultBlock } from '@/types/chat'
 import TextBlock from './ContentBlocks/TextBlock'
 import ThinkingBlock from './ContentBlocks/ThinkingBlock'
 import ImageBlock from './ContentBlocks/ImageBlock'
@@ -18,13 +18,20 @@ interface ContentBlockRendererProps {
   block: ContentBlock
   isStreaming?: boolean
   results: Map<string, ToolResultBlock>
+  /** Subagent steps, by the id of the delegate_task call they ran under. */
+  substeps: Map<string, ToolCallBlock[]>
 }
 
 const ContentBlockRenderer: React.FC<ContentBlockRendererProps> = ({
   block,
   isStreaming,
   results,
+  substeps,
 }) => {
+  // A subagent's step renders inside its delegate_task card, not on its own.
+  if ((block.type === 'tool_call' || block.type === 'tool_result') && block.parent_id) {
+    return null
+  }
   switch (block.type) {
     case 'text':
       return <TextBlock text={block.text} />
@@ -41,7 +48,16 @@ const ContentBlockRenderer: React.FC<ContentBlockRendererProps> = ({
         </Chip>
       )
     case 'tool_call':
-      return <ToolStepBlock call={block} result={results.get(block.id)} />
+      return (
+        <ToolStepBlock
+          call={block}
+          result={results.get(block.id)}
+          substeps={(substeps.get(block.id) ?? []).map((call) => ({
+            call,
+            result: results.get(call.id),
+          }))}
+        />
+      )
     case 'tool_result':
       // Rendered inside the card of its tool_call.
       return null
@@ -73,10 +89,15 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
   // - the bubble has zero content blocks
   const showBubbleAnimation = !isUser && isLast && isStreaming && message.content.length === 0
 
-  // Tool results render inside the card of the tool_call with the same id.
+  // Tool results render inside the card of the tool_call with the same id, and a
+  // subagent's steps inside the card of the delegate_task call they ran under.
   const results = new Map<string, ToolResultBlock>()
+  const substeps = new Map<string, ToolCallBlock[]>()
   for (const block of message.content ?? []) {
     if (block.type === 'tool_result') results.set(block.id, block)
+    if (block.type === 'tool_call' && block.parent_id) {
+      substeps.set(block.parent_id, [...(substeps.get(block.parent_id) ?? []), block])
+    }
   }
 
   return (
@@ -96,6 +117,7 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
               block={block}
               isStreaming={isStreaming}
               results={results}
+              substeps={substeps}
             />
           ))
         ) : showBubbleAnimation ? (

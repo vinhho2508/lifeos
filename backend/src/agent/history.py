@@ -17,6 +17,8 @@ from src.models.all_models import Message, SenderEnum
 
 HISTORY_LIMIT = 20
 TOOL_OUTPUT_REPLAY_CHARS = 500
+# A subagent's report is what later turns build on ("expand on the second finding").
+TOOL_OUTPUT_REPLAY_CHARS_BY_TOOL = {"delegate_task": 4000}
 
 
 def _truncate(text: str, limit: int = TOOL_OUTPUT_REPLAY_CHARS) -> str:
@@ -28,7 +30,8 @@ def _tool_result_text(block: dict) -> str:
         return f"Error: {block.get('summary', 'tool failed')}"
     output = block.get("output")
     text = output if isinstance(output, str) else json.dumps(output, default=str)
-    return _truncate(text)
+    limit = TOOL_OUTPUT_REPLAY_CHARS_BY_TOOL.get(block.get("name", ""), TOOL_OUTPUT_REPLAY_CHARS)
+    return _truncate(text, limit)
 
 
 def assistant_blocks_to_messages(blocks: list[dict]) -> list[BaseMessage]:
@@ -67,6 +70,10 @@ def assistant_blocks_to_messages(blocks: list[dict]) -> list[BaseMessage]:
         text, calls, results = "", [], {}
 
     for block in blocks or []:
+        if block.get("parent_id"):
+            # A subagent's step: not a call the main agent made. Its report is already
+            # in the parent delegate_task result.
+            continue
         kind = block.get("type")
         if kind == "text":
             if calls:  # text after a tool step starts the next model step

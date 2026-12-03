@@ -64,6 +64,8 @@ class ArtifactOut(BaseModel):
 
 class VersionOut(BaseModel):
     version: int
+    # A version's own format: an artifact can switch between Markdown and HTML.
+    type: ArtifactTypeEnum
     size_bytes: int
     created_by: ArtifactSourceEnum
     note: str | None
@@ -73,6 +75,7 @@ class VersionOut(BaseModel):
     def of(cls, v: ArtifactVersion) -> "VersionOut":
         return cls(
             version=v.version,
+            type=svc.version_type(v),
             size_bytes=v.size_bytes,
             created_by=v.created_by,
             note=v.note,
@@ -101,6 +104,8 @@ class CreateIn(BaseModel):
 class VersionIn(BaseModel):
     content: str = Field(min_length=1)
     note: str | None = Field(default=None, max_length=svc.NOTE_MAX)
+    # Switch the artifact's format from this version on; the current format when omitted.
+    type: ArtifactTypeEnum | None = None
 
 
 class RestoreIn(BaseModel):
@@ -231,7 +236,7 @@ async def get_content(
     return ContentOut(
         id=found.artifact.id,
         version=found.version.version,
-        type=found.artifact.type,
+        type=svc.version_type(found.version),
         content=found.content,
     )
 
@@ -251,6 +256,7 @@ async def add_version(
             body.content,
             created_by=ArtifactSourceEnum.MANUAL,
             note=body.note or "Edited by hand",
+            type=body.type,
         )
     except svc.ArtifactError as e:
         raise _http(e) from None

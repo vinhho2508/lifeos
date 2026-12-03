@@ -31,9 +31,9 @@ interface ArtifactViewerProps {
 
 const SOURCE_LABEL = { agent: 'assistant', manual: 'you', cron: 'scheduled job' } as const
 
-function fileName(detail: ArtifactDetail): string {
+function fileName(detail: ArtifactDetail, type: ArtifactContent['type']): string {
   const base = detail.title.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'artifact'
-  return `${base}.${detail.type === 'html' ? 'html' : 'md'}`
+  return `${base}.${type === 'html' ? 'html' : 'md'}`
 }
 
 const ArtifactViewer: React.FC<ArtifactViewerProps> = ({
@@ -94,7 +94,8 @@ const ArtifactViewer: React.FC<ArtifactViewerProps> = ({
   const save = async () => {
     setBusy(true)
     try {
-      applyChange(await saveArtifactVersion(id, draft))
+      // The draft is the shown version's source, so it keeps that version's format.
+      applyChange(await saveArtifactVersion(id, draft, undefined, shown?.type))
       toast.success('Saved as a new version')
     } catch (err) {
       toast.danger('Could not save', { description: errorDetail(err, 'Please try again.') })
@@ -124,11 +125,11 @@ const ArtifactViewer: React.FC<ArtifactViewerProps> = ({
 
   const download = () => {
     if (!shown || !detail) return
-    const mime = detail.type === 'html' ? 'text/html' : 'text/markdown'
+    const mime = shown.type === 'html' ? 'text/html' : 'text/markdown'
     const url = URL.createObjectURL(new Blob([shown.content], { type: `${mime};charset=utf-8` }))
     const a = document.createElement('a')
     a.href = url
-    a.download = fileName(detail)
+    a.download = fileName(detail, shown.type)
     a.click()
     URL.revokeObjectURL(url)
   }
@@ -165,9 +166,10 @@ const ArtifactViewer: React.FC<ArtifactViewerProps> = ({
             </p>
           )}
         </div>
-        {detail && (
+        {/* The shown version's format: older versions may differ from the current one. */}
+        {(shown || detail) && (
           <Chip size="sm" variant="soft">
-            {detail.type === 'html' ? 'HTML' : 'Markdown'}
+            {(shown?.type ?? detail?.type) === 'html' ? 'HTML' : 'Markdown'}
           </Chip>
         )}
         {detail && detail.versions.length > 1 && (
@@ -276,7 +278,7 @@ const ArtifactViewer: React.FC<ArtifactViewerProps> = ({
             <Spinner size="sm" />
           </div>
         ) : mode === 'preview' ? (
-          <ArtifactRenderer type={detail.type} content={shown.content} title={detail.title} />
+          <ArtifactRenderer type={shown.type} content={shown.content} title={detail.title} />
         ) : mode === 'source' ? (
           <pre className="flex-1 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface-secondary p-3 font-mono text-xs">
             {shown.content}
