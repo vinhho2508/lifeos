@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.auth import get_current_user
 from src.core.database import get_db
 from src.models.all_models import User
 from src.providers.models import AVAILABLE_PROVIDERS
@@ -20,15 +21,8 @@ class UpdateSettingsRequest(BaseModel):
     timezone: str | None = None
 
 
-@router.get("/")
-async def get_settings(db: AsyncSession = Depends(get_db)):
-    from sqlalchemy import select
-
-    result = await db.execute(select(User).limit(1))
-    user = result.scalar_one_or_none()
-    if not user:
-        raise HTTPException(status_code=401)
-
+@router.get("")
+async def get_settings(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     settings = await get_user_settings(db, user.id)
     return {
         "settings": {
@@ -40,15 +34,12 @@ async def get_settings(db: AsyncSession = Depends(get_db)):
     }
 
 
-@router.put("/")
-async def update_settings(req: UpdateSettingsRequest, db: AsyncSession = Depends(get_db)):
-    from sqlalchemy import select
-
-    result = await db.execute(select(User).limit(1))
-    user = result.scalar_one_or_none()
-    if not user:
-        raise HTTPException(status_code=401)
-
+@router.put("")
+async def update_settings(
+    req: UpdateSettingsRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     update_data = {}
     if req.chat_provider is not None:
         if req.chat_provider not in AVAILABLE_PROVIDERS:

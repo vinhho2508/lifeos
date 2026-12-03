@@ -24,7 +24,7 @@ class TaskFromMessageRequest(BaseModel):
     message: str
 
 
-@router.get("/")
+@router.get("")
 async def list_tasks(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     return await get_tasks(db, user.id)
 
