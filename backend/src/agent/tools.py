@@ -612,5 +612,8 @@ TOOL_TIMEOUTS = {
     # TinyFish renders the page in a browser (up to 120 s), then a direct fetch may follow.
     "fetch_url": 150.0,
     "run_scheduled_job": JOB_WAIT_SECONDS + 10,
+    # A whole subagent run (subagent.py). Above every subagent tool's own timeout, so a
+    # slow page read fails inside the subagent rather than killing the subtask.
+    "delegate_task": 300.0,
 }
 DEFAULT_TOOL_TIMEOUT = 20.0

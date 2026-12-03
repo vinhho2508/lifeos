@@ -14,6 +14,7 @@ TOOL_LABELS = {
     "list_artifacts": "Listed artifacts",
     "read_artifact": "Read artifact",
     "fetch_url": "Read web page",
+    "delegate_task": "Ran subtask",
 }
 
 # Markdown artifacts carry a preview; Slack shows its first lines as a quote.
@@ -56,6 +57,8 @@ def deltas_to_text(raw: str) -> str:
         except json.JSONDecodeError:
             continue
         kind = event.get("type")
+        if event.get("parent_id"):
+            continue  # a subagent's step; its delegate_task line sums it up
         if kind == "text":
             parts.append(event.get("delta", ""))
         elif kind == "image":

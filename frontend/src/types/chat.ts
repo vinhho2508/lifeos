@@ -28,6 +28,8 @@ export interface ToolCallBlock {
   id: string
   name: string
   input: Record<string, unknown>
+  /** Set on a subagent's step: the id of the delegate_task call it ran under. */
+  parent_id?: string
 }
 
 export interface ToolResultBlock {
@@ -37,6 +39,8 @@ export interface ToolResultBlock {
   status: 'ok' | 'error'
   summary: string
   output: unknown
+  /** Set on a subagent's step: the id of the delegate_task call it ran under. */
+  parent_id?: string
 }
 
 /** An artifact the agent created or changed; opens the artifact panel (specs/004-artifacts). */
@@ -94,6 +98,7 @@ export interface ContentDelta {
   artifact_type?: 'markdown' | 'html'
   preview?: string
   stop_reason?: 'end_turn' | 'max_steps' | 'error'
+  parent_id?: string
 }
 
 export interface Conversation {

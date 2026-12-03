@@ -6,7 +6,6 @@ not the run, which finishes and saves its results (see contracts/chat-stream.md)
 """
 
 import asyncio
-import json
 import uuid
 from typing import Any, AsyncIterator
 
@@ -17,8 +16,14 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, Too
 from src.agent.checkpointer import get_checkpointer
 from src.agent.context import AgentContext
 from src.agent.demo import demo_model
+from src.agent.events import (
+    stored_output,
+    tool_call_events,
+    tool_result_events,
+)
 from src.agent.history import load_history
 from src.agent.middleware import MAX_STEPS, build_middleware
+from src.agent.subagent import delegate_task
 from src.agent.tools import TOOLS
 from src.core.database import async_session_factory
 from src.core.logging import logger
@@ -26,12 +31,6 @@ from src.models.all_models import Message, PlatformEnum, SenderEnum, UserSetting
 from src.providers.factory import get_chat_provider
 from src.services.conversation_service import resolve_conversation, touch
 from src.services.settings_service import get_user_settings
-
-STORED_OUTPUT_MAX_CHARS = 4096
-# Tool-call arguments longer than this (e.g. an artifact's full HTML) are shortened in the
-# stream and the stored message; the run itself still gets the full arguments.
-TOOL_INPUT_MAX_CHARS = 1000
-TOOL_INPUT_PREVIEW_CHARS = 200
 
 # Strong references so background runs are not garbage-collected mid-flight.
 _background_runs: set[asyncio.Task] = set()
@@ -46,10 +45,13 @@ def build_model(user_settings: UserSettings) -> BaseChatModel:
     return provider.get_langchain_llm(streaming=True)
 
 
+MAIN_TOOLS = [*TOOLS, delegate_task]
+
+
 def build_agent(model: BaseChatModel):
     return create_agent(
         model,
-        TOOLS,
+        MAIN_TOOLS,
         context_schema=AgentContext,
         middleware=build_middleware(),
         checkpointer=get_checkpointer(),
@@ -80,19 +82,21 @@ def _content_deltas(content: Any) -> list[dict]:
     return events
 
 
-def _compact_input(args: dict) -> dict:
-    """Tool-call arguments for the UI and history, with long strings cut to a preview."""
-    out = {}
-    for key, value in (args or {}).items():
-        if isinstance(value, str) and len(value) > TOOL_INPUT_MAX_CHARS:
-            value = f"{value[:TOOL_INPUT_PREVIEW_CHARS]}…[{len(value)} chars]"
-        out[key] = value
-    return out
+def _with_parent(block: dict, event: dict) -> dict:
+    # A subagent's step names the delegate_task call it ran under.
+    if event.get("parent_id"):
+        block["parent_id"] = event["parent_id"]
+    return block
 
 
-def _stored_output(output: Any) -> Any:
-    text = json.dumps(output, default=str)
-    return output if len(text) <= STORED_OUTPUT_MAX_CHARS else text[:STORED_OUTPUT_MAX_CHARS] + "…"
+def _is_top_level(meta: dict) -> bool:
+    """True for stream chunks of the main agent, not of a subagent run inside a tool.
+
+    A subagent's model node is also called "model". LangGraph 1.2 already keeps a nested
+    graph's tokens out of the parent stream (no subgraphs=True), so this is a guard: if
+    that changes, only the checkpoint namespace ("tools:…|model:…") tells them apart.
+    """
+    return "|" not in (meta.get("langgraph_checkpoint_ns") or "")
 
 
 class TurnRecorder:
@@ -116,25 +120,23 @@ class TurnRecorder:
             else:
                 self.blocks.append({"type": "thinking", "thinking": event["delta"]})
         elif kind == "tool_call":
-            self.blocks.append(
-                {
-                    "type": "tool_call",
-                    "id": event["id"],
-                    "name": event["name"],
-                    "input": event["input"],
-                }
-            )
+            block = {
+                "type": "tool_call",
+                "id": event["id"],
+                "name": event["name"],
+                "input": event["input"],
+            }
+            self.blocks.append(_with_parent(block, event))
         elif kind == "tool_result":
-            self.blocks.append(
-                {
-                    "type": "tool_result",
-                    "id": event["id"],
-                    "name": event["name"],
-                    "status": event["status"],
-                    "summary": event["summary"],
-                    "output": _stored_output(event["output"]),
-                }
-            )
+            block = {
+                "type": "tool_result",
+                "id": event["id"],
+                "name": event["name"],
+                "status": event["status"],
+                "summary": event["summary"],
+                "output": stored_output(event["output"], event["name"]),
+            }
+            self.blocks.append(_with_parent(block, event))
         elif kind == "citation":
             self.blocks.append({k: v for k, v in event.items()})
         elif kind == "image":
@@ -155,37 +157,6 @@ class TurnRecorder:
             message.content = [dict(b) for b in self.blocks]
             message.text = self.plain_text
             await db.commit()
-
-
-def _tool_result_events(message: ToolMessage) -> list[dict]:
-    artifact = message.artifact if isinstance(message.artifact, dict) else {}
-    status = "error" if message.status == "error" else "ok"
-    events = [
-        {
-            "type": "tool_result",
-            "id": message.tool_call_id,
-            "name": message.name,
-            "status": status,
-            "summary": artifact.get("summary") or ("Tool failed" if status == "error" else "Done"),
-            "output": artifact.get("output", message.content),
-        }
-    ]
-    for hit in artifact.get("citations", []):
-        events.append(
-            {
-                "type": "citation",
-                "document_id": hit["document_id"],
-                "chunk_text": hit["chunk_text"],
-                "source_name": hit["source_name"],
-                "page": hit.get("page"),
-                "heading_path": hit.get("heading_path"),
-            }
-        )
-    if image := artifact.get("image"):
-        events.append({"type": "image", "url": image["url"], "alt": image.get("alt", "")})
-    if card := artifact.get("lifeos_artifact"):
-        events.append({"type": "artifact", **card})
-    return events
 
 
 # ---------------------------------------------------------------------------
@@ -238,13 +209,22 @@ async def _execute(
                     "platform": context.platform.value,
                 },
             },
-            stream_mode=["messages", "updates"],
+            stream_mode=["messages", "updates", "custom"],
         ):
             if mode == "messages":
                 message, meta = chunk
-                if meta.get("langgraph_node") == "model" and isinstance(message, AIMessageChunk):
+                if (
+                    meta.get("langgraph_node") == "model"
+                    and _is_top_level(meta)
+                    and isinstance(message, AIMessageChunk)
+                ):
                     for event in _content_deltas(message.content):
                         emit(event)
+                continue
+            if mode == "custom":
+                # A subagent's tool step, already shaped as a stream event (subagent.py).
+                if isinstance(chunk, dict) and chunk.get("parent_id"):
+                    emit(chunk)
                 continue
 
             for node, update in chunk.items():
@@ -256,19 +236,12 @@ async def _execute(
                         steps += 1
                         for key in usage:
                             usage[key] += (m.usage_metadata or {}).get(key, 0)
-                        for call in m.tool_calls:
-                            emit(
-                                {
-                                    "type": "tool_call",
-                                    "id": call["id"],
-                                    "name": call["name"],
-                                    "input": _compact_input(call["args"]),
-                                }
-                            )
+                        for event in tool_call_events(m):
+                            emit(event)
                 elif node == "tools":
                     for m in messages:
                         if isinstance(m, ToolMessage):
-                            for event in _tool_result_events(m):
+                            for event in tool_result_events(m):
                                 emit(event)
                 elif node.startswith("ModelCallLimitMiddleware") and messages:
                     stop_reason = "max_steps"
@@ -346,14 +319,15 @@ async def start_run(
         )
         db.add(assistant_message)
         await db.commit()
+        model = build_model(user_settings)
         context = AgentContext(
             user_id=user_id,
             timezone=user_settings.timezone,
             platform=platform,
             run_id=run.run_id,
             conversation_id=conversation.id,
+            model=model,
         )
-        model = build_model(user_settings)
 
     run.task = asyncio.create_task(
         _execute(

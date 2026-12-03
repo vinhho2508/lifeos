@@ -5,8 +5,8 @@ import uuid
 
 from langchain_core.messages import AIMessage, ToolMessage
 
+from src.agent.events import TOOL_INPUT_MAX_CHARS
 from src.agent.history import assistant_blocks_to_messages
-from src.agent.runner import TOOL_INPUT_MAX_CHARS
 from src.core.database import async_session_factory, settings
 from src.models.all_models import ArtifactSourceEnum, ArtifactTypeEnum, Conversation
 from src.services import artifact_service
