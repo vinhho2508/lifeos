@@ -69,6 +69,12 @@ def storage_key(artifact_id: uuid.UUID, version: int, type_: ArtifactTypeEnum) -
     return f"artifacts/{artifact_id}/v{version}/{_FILES[type_][0]}"
 
 
+def artifact_url(artifact_id: uuid.UUID, version: int | None = None) -> str:
+    """Link to the artifact's page in the web app (for Slack and the extension)."""
+    url = f"{settings.PUBLIC_APP_URL.rstrip('/')}/artifacts/{artifact_id}"
+    return f"{url}?v={version}" if version else url
+
+
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 

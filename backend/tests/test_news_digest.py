@@ -182,7 +182,7 @@ def test_rendering_escapes_slack_control_characters():
 
 
 def test_slack_output_converts_to_markdown_for_chat():
-    from src.agent.tools import slack_to_markdown
+    from src.services.slack_markdown import slack_to_markdown
 
     text = "*Tech &amp; AI*\n• *Big [beta] launch* — why (<https://x.example/a|Reuters>)"
 

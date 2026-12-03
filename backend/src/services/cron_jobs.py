@@ -13,9 +13,12 @@ from sqlalchemy import select
 
 from src.core.database import async_session_factory, settings
 from src.core.logging import logger
-from src.models.all_models import StatusEnum, Task, User
+from src.models.all_models import ArtifactTypeEnum, StatusEnum, Task, User
 from src.services.cron_service import JobResult, cron_service
 from src.services.settings_service import get_user_settings
+from src.services.slack_markdown import slack_to_markdown_document
+
+NEWS_ARTIFACT_TITLE = "Daily briefing"
 
 _DUMMY_MESSAGES = [
     "🌟 Hey, you're doing great! Keep it up!",
@@ -101,7 +104,47 @@ async def daily_news_digest() -> JobResult:
         today=datetime.now(ZoneInfo(settings.CRON_TIMEZONE)).date(),
     )
     logger.info(f"News digest sources: {digest.source_stats} (fallback={digest.used_fallback})")
-    return JobResult(digest.text, ok=digest.ok)
+    text = digest.text
+    if user and digest.ok:
+        if link := await _save_digest_artifact(user, digest.text):
+            text += f"\n\n<{link}|Open in LifeOS>"
+    return JobResult(text, ok=digest.ok)
+
+
+async def _save_digest_artifact(user: User, slack_text: str) -> str | None:
+    """Add today's briefing as a new version of the one "Daily briefing" artifact.
+
+    Returns its link. A failure is logged and never blocks the digest itself.
+    """
+    from src.services import artifact_service
+
+    today = datetime.now(ZoneInfo(settings.CRON_TIMEZONE)).date()
+    try:
+        artifact, version = await artifact_service.upsert_cron(
+            user.id,
+            "daily_news_digest",
+            title=NEWS_ARTIFACT_TITLE,
+            type=ArtifactTypeEnum.MARKDOWN,
+            content=slack_to_markdown_document(slack_text),
+            note=today.strftime("%a %d %b %Y"),
+        )
+    except Exception:
+        logger.exception("Could not save the news digest as an artifact")
+        return None
+    return artifact_service.artifact_url(artifact.id, version.version)
+
+
+@cron_service.register(
+    "45 3 * * *", name="prune_artifact_versions", agent_visible=False, internal=True
+)
+async def prune_artifact_versions() -> JobResult:
+    """Drop old versions of artifacts that scheduled jobs keep updating."""
+    from src.services import artifact_service
+
+    removed = await artifact_service.prune_cron_versions(settings.ARTIFACT_CRON_KEEP_VERSIONS)
+    if removed:
+        logger.info(f"Pruned {removed} old artifact version(s)")
+    return JobResult(text=None)
 
 
 @cron_service.register("0 */6 * * *", name="crypto_price_update")

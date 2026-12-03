@@ -1,6 +1,6 @@
 # LifeOS Assistant
 
-Personal life assistant with AI-powered chat, Kanban task board, document Q&A, and Slack integration.
+Personal life assistant with AI-powered chat, Kanban task board, document Q&A, artifacts (versioned Markdown/HTML documents and pages), and Slack integration.
 
 > **Note**: LifeOS is single-user. Access is restricted to one Google account configured via `ALLOWED_USER_EMAIL`.
 
@@ -49,6 +49,7 @@ POST /chat/stream ─auth─▶ save user message ─▶ background run ──�
         │  model ──▶ tool calls? ──yes──▶ tools ──▶ results back to the model ──▶ repeat
         │                          no ──▶ final answer
         ├─ tools: search_documents · create_task · list_tasks · update_task · generate_image
+        │         · create/edit/rewrite/list/read_artifact
         └─ middleware: time-aware system prompt (user timezone) · per-tool timeout + errors
                        returned to the model · 8-step cap · provider retry on 429/5xx
 ```

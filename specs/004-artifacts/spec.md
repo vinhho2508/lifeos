@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/artifact`
 **Created**: 2026-12-02
-**Status**: Phases 1–3 implemented
+**Status**: Implemented (Chrome extension card blocked; see Other clients)
 **Input**: "I want this app to support store / view artifact like Claude artifact or relevant", settled through a design interview (decisions below).
 
 Delivered in **four phases** (one PR each, or one stacked series): backend + storage → agent tools → web UI → cron + other clients.
@@ -206,14 +206,15 @@ Mirrors the existing `image` event:
 
 ## Cron — `backend/src/services/cron_jobs.py`
 
-- `daily_news_digest`: after `build_news_digest`, if `digest.ok` and a user exists, call `artifact_service.upsert_cron(user.id, "daily_news_digest", title="Daily briefing", type=MARKDOWN, content=<markdown>, note=<date>)`, then append `\n<{PUBLIC_APP_URL}/artifacts/{id}?v={n}|Open in LifeOS>` to the `JobResult` text. A failed artifact write logs and still returns the digest; the DM must not depend on it.
-- The digest text is Slack mrkdwn. Convert it with the existing `slack_to_markdown` (`agent/tools.py`), or add a `render_markdown` beside `render_briefing`. Choose during implementation; the stored artifact must be proper Markdown.
-- New internal job `prune_artifact_versions` (`internal=True`, `agent_visible=False`, daily, e.g. `"30 3 * * *"`): `prune_cron_versions(settings.ARTIFACT_CRON_KEEP_VERSIONS)`. It deletes old version rows and their blobs; `current_version` is never pruned.
+- `daily_news_digest`: after `build_news_digest`, if `digest.ok` and a user exists, call `artifact_service.upsert_cron(user.id, "daily_news_digest", title="Daily briefing", type=MARKDOWN, content=<markdown>, note=<date>)`, then append `\n\n<{PUBLIC_APP_URL}/artifacts/{id}?v={n}|Open in LifeOS>` to the `JobResult` text. A failed artifact write logs and still returns the digest; the DM must not depend on it.
+- The digest text is Slack mrkdwn. **Chosen:** convert it with `slack_to_markdown_document` (`services/slack_markdown.py`, where `slack_to_markdown` moved from `agent/tools.py`). It makes line structure explicit: bold first line → `#`, bold lines → `##`, `•` → `-`, other lines → paragraphs, because Markdown joins single newlines. That avoids a second renderer to keep in sync with `render_briefing`.
+- New internal job `prune_artifact_versions` (`internal=True`, `agent_visible=False`, daily at `"45 3 * * *"`, after `prune_agent_checkpoints`): `prune_cron_versions(settings.ARTIFACT_CRON_KEEP_VERSIONS)`. It deletes old version rows and their blobs; `current_version` is never pruned.
 
 ## Other clients
 
 - **Slack** (`slack_bot/src/stream_format.py`): `TOOL_LABELS` for the five tools; on `artifact` event, append `\n📄 <{PUBLIC_APP_URL}/artifacts/{id}?v={version}|{title}>\n`. The URL comes from the event (add `url` to the event server-side) so the bot needs no new setting. Markdown preview: the backend adds `preview` (first ~500 chars) for Markdown artifacts, and the bot shows it as a quote.
 - **Chrome extension** (`chrome_extension/sidepanel/`): render the `artifact` block as a link card opening `url` in a new tab, plus the preview for Markdown.
+  - **Not done.** The extension's stream parser (`chrome_extension/src/lib/api.ts`, with `storage.ts`) was never committed: the root `.gitignore` rule `lib/` matches it. So the extension does not build from the repo, and there's no parser to extend. Restore those files (and un-ignore the folder) first.
 - So the `artifact` stream event carries: `id, version, title, artifact_type, url, preview?`.
 
 ## Security notes

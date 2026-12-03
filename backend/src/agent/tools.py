@@ -10,7 +10,6 @@ Tools raise ToolError for problems the model should see and can recover from.
 
 import asyncio
 import json
-import re
 import uuid
 from contextlib import contextmanager
 from datetime import datetime
@@ -21,7 +20,7 @@ from langchain.tools import ToolRuntime, tool
 from sqlalchemy import select
 
 from src.agent.context import AgentContext
-from src.core.database import async_session_factory, settings
+from src.core.database import async_session_factory
 from src.models.all_models import (
     Artifact,
     ArtifactSourceEnum,
@@ -37,6 +36,7 @@ from src.services.cron_service import JobAlreadyRunning, JobInfo, JobNotFound, c
 from src.services.image_generation import image_service
 from src.services.rag.embeddings import EmbeddingsNotConfigured
 from src.services.rag.search import hybrid_search
+from src.services.slack_markdown import slack_to_markdown
 
 Status = Literal["TODO", "WORKING", "DONE"]
 
@@ -278,22 +278,6 @@ async def generate_image(prompt: str):
 JOB_WAIT_SECONDS = 90.0
 
 
-_SLACK_LINK = re.compile(r"<(https?://[^|>\s]+)\|([^>]+)>")
-_SLACK_BOLD = re.compile(r"(?<![*\w])\*([^*\n]+)\*(?![*\w])")
-
-
-def slack_to_markdown(text: str) -> str:
-    """Job output is Slack mrkdwn; chat clients render standard Markdown."""
-
-    def link(m: re.Match) -> str:
-        label = m.group(2).replace("[", "\\[").replace("]", "\\]")
-        return f"[{label}]({m.group(1)})"
-
-    text = _SLACK_LINK.sub(link, text)
-    text = _SLACK_BOLD.sub(r"**\1**", text)
-    return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-
-
 def _visible_job(name: str):
     try:
         job = cron_service.get(name)
@@ -397,11 +381,6 @@ def _parse_artifact_id(value: str) -> uuid.UUID:
         raise ToolError(f"artifact_id '{value}' is not a valid id; use an id from list_artifacts")
 
 
-def artifact_url(artifact_id: uuid.UUID, version: int | None = None) -> str:
-    url = f"{settings.PUBLIC_APP_URL.rstrip('/')}/artifacts/{artifact_id}"
-    return f"{url}?v={version}" if version else url
-
-
 def _artifact_result(
     verb: str, artifact: Artifact, version: ArtifactVersion, content: str
 ) -> tuple[str, dict]:
@@ -416,7 +395,7 @@ def _artifact_result(
         "version": version.version,
         "title": artifact.title,
         "artifact_type": artifact.type.value,
-        "url": artifact_url(artifact.id, version.version),
+        "url": artifact_service.artifact_url(artifact.id, version.version),
     }
     if artifact.type == ArtifactTypeEnum.MARKDOWN:
         card["preview"] = content[:ARTIFACT_PREVIEW_CHARS]
