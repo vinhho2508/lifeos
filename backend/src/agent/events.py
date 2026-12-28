@@ -64,6 +64,8 @@ def tool_result_events(message: ToolMessage) -> list[dict]:
         events.append(
             {
                 "type": "citation",
+                # The step that found it: clients show citations inside that step.
+                "tool_call_id": message.tool_call_id,
                 "document_id": hit["document_id"],
                 "chunk_text": hit["chunk_text"],
                 "source_name": hit["source_name"],

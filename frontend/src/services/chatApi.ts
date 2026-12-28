@@ -17,6 +17,11 @@ export async function deleteConversation(id: string): Promise<void> {
   await api.delete(`/chat/conversations/${id}`)
 }
 
+/** Stop the agent run in flight in this conversation (404 if none). */
+export async function stopRun(conversationId: string): Promise<void> {
+  await api.post(`/chat/conversations/${conversationId}/stop`)
+}
+
 const PAGE_SIZE = 200
 
 function toMessage(m: Record<string, unknown>): Message {

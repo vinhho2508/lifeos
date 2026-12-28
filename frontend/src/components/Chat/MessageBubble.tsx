@@ -1,131 +1,140 @@
-import React from 'react'
-import { Alert, Chip } from '@heroui/react'
-import { ContentBlock, Message, ToolCallBlock, ToolResultBlock } from '@/types/chat'
+import React, { useMemo, useState } from 'react'
+import { Alert, Button, Tooltip } from '@heroui/react'
+import { Check, Copy, FileText } from 'lucide-react'
+import { CitationBlock, Message } from '@/types/chat'
 import TextBlock from './ContentBlocks/TextBlock'
-import ThinkingBlock from './ContentBlocks/ThinkingBlock'
 import ImageBlock from './ContentBlocks/ImageBlock'
-import ToolStepBlock from './ContentBlocks/ToolStepBlock'
 import ArtifactCard from './ContentBlocks/ArtifactCard'
+import ActivityList from './ContentBlocks/Activity'
+import PlanView from './ContentBlocks/PlanView'
 import ThinkingAnimation from './ThinkingAnimation'
+import { AnswerBlock, answerText, buildTurn, citationLabel } from './turn'
 
 interface MessageBubbleProps {
   message: Message
-  isStreaming?: boolean
-  isLast?: boolean
+  /** This message is the assistant turn being streamed right now. */
+  isLive?: boolean
 }
 
-interface ContentBlockRendererProps {
-  block: ContentBlock
-  isStreaming?: boolean
-  results: Map<string, ToolResultBlock>
-  /** Subagent steps, by the id of the delegate_task call they ran under. */
-  substeps: Map<string, ToolCallBlock[]>
-}
-
-const ContentBlockRenderer: React.FC<ContentBlockRendererProps> = ({
-  block,
-  isStreaming,
-  results,
-  substeps,
-}) => {
-  // A subagent's step renders inside its delegate_task card, not on its own.
-  if ((block.type === 'tool_call' || block.type === 'tool_result') && block.parent_id) {
-    return null
-  }
+const Answer: React.FC<{ block: AnswerBlock }> = ({ block }) => {
   switch (block.type) {
     case 'text':
       return <TextBlock text={block.text} />
-    case 'thinking':
-      return <ThinkingBlock thinking={block.thinking} isStreaming={isStreaming} />
     case 'image':
       return <ImageBlock url={block.url} alt={block.alt} />
-    case 'citation':
-      return (
-        <Chip size="sm" color="accent" variant="soft" className="my-1">
-          Source: {block.source_name}
-          {block.page != null && ` · p.${block.page}`}
-          {block.heading_path && ` · ${block.heading_path}`}
-        </Chip>
-      )
-    case 'tool_call':
-      return (
-        <ToolStepBlock
-          call={block}
-          result={results.get(block.id)}
-          substeps={(substeps.get(block.id) ?? []).map((call) => ({
-            call,
-            result: results.get(call.id),
-          }))}
-        />
-      )
-    case 'tool_result':
-      // Rendered inside the card of its tool_call.
-      return null
     case 'artifact':
       return <ArtifactCard block={block} />
     case 'error':
       return (
-        <Alert status="danger" className="my-1">
+        <Alert status="danger" className="my-2">
           <Alert.Content>
             <Alert.Description>{block.message}</Alert.Description>
           </Alert.Content>
         </Alert>
       )
-    default:
-      return null
   }
 }
 
-const MessageBubble: React.FC<MessageBubbleProps> = ({
-  message,
-  isStreaming = false,
-  isLast = false,
-}) => {
-  const isUser = message.sender === 'USER'
+const Sources: React.FC<{ sources: CitationBlock[] }> = ({ sources }) => (
+  <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
+    <span className="text-muted">Sources</span>
+    {sources.map((c) => (
+      <span
+        key={citationLabel(c)}
+        title={c.chunk_text}
+        className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-surface-secondary px-1.5 py-0.5 text-foreground"
+      >
+        <FileText className="size-3 shrink-0 text-muted" />
+        <span className="truncate">{citationLabel(c)}</span>
+      </span>
+    ))}
+  </div>
+)
 
-  // Show thinking animation inside the assistant bubble when:
-  // - it's the last message
-  // - we're streaming
-  // - the bubble has zero content blocks
-  const showBubbleAnimation = !isUser && isLast && isStreaming && message.content.length === 0
+const CopyButton: React.FC<{ text: string }> = ({ text }) => {
+  const [copied, setCopied] = useState(false)
+  return (
+    <Tooltip delay={300}>
+      <Button
+        isIconOnly
+        size="sm"
+        variant="ghost"
+        aria-label="Copy reply"
+        className="size-7 min-w-7 text-muted"
+        onPress={async () => {
+          await navigator.clipboard.writeText(text)
+          setCopied(true)
+          setTimeout(() => setCopied(false), 1500)
+        }}
+      >
+        {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+      </Button>
+      <Tooltip.Content>{copied ? 'Copied' : 'Copy'}</Tooltip.Content>
+    </Tooltip>
+  )
+}
 
-  // Tool results render inside the card of the tool_call with the same id, and a
-  // subagent's steps inside the card of the delegate_task call they ran under.
-  const results = new Map<string, ToolResultBlock>()
-  const substeps = new Map<string, ToolCallBlock[]>()
-  for (const block of message.content ?? []) {
-    if (block.type === 'tool_result') results.set(block.id, block)
-    if (block.type === 'tool_call' && block.parent_id) {
-      substeps.set(block.parent_id, [...(substeps.get(block.parent_id) ?? []), block])
-    }
+/** One assistant turn: plan (if any) with its steps, then the answer and its sources. */
+const AssistantTurn: React.FC<{ message: Message; isLive: boolean }> = ({ message, isLive }) => {
+  const layout = useMemo(() => buildTurn(message.content ?? [], isLive), [message.content, isLive])
+  const copyText = answerText(message.content ?? []) || message.text
+
+  if (!message.content?.length) {
+    return isLive ? <ThinkingAnimation size="sm" text="Working" /> : (
+      <span className="whitespace-pre-wrap">{message.text}</span>
+    )
   }
 
   return (
-    <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
-      <div
-        className={
-          isUser
-            ? // Links default to the accent colour, which would vanish on the accent bubble.
-              'max-w-[85%] break-words rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-sm text-accent-foreground [&_a]:text-current'
-            : 'w-full min-w-0 text-sm leading-relaxed text-foreground'
-        }
-      >
-        {message.content && message.content.length > 0 ? (
-          message.content.map((block, idx) => (
-            <ContentBlockRenderer
-              key={idx}
-              block={block}
-              isStreaming={isStreaming}
-              results={results}
-              substeps={substeps}
+    <div className="group/turn">
+      {layout.plan && (
+        <PlanView
+          items={layout.plan}
+          itemActivity={layout.itemActivity}
+          otherActivity={layout.otherActivity}
+          activeItemId={layout.activeItemId}
+          isLive={isLive}
+        />
+      )}
+      {layout.flow.map((entry, i) =>
+        entry.kind === 'activity' ? (
+          <div key={entry.key} className="my-1.5">
+            <ActivityList
+              activities={entry.activities}
+              isLive={isLive && i === layout.flow.length - 1}
             />
-          ))
-        ) : showBubbleAnimation ? (
-          <ThinkingAnimation size="sm" />
+          </div>
         ) : (
-          <span className="whitespace-pre-wrap">{message.text}</span>
-        )}
+          <Answer key={entry.key} block={entry.block} />
+        ),
+      )}
+      {isLive && layout.flow[layout.flow.length - 1]?.kind !== 'answer' && !layout.activeItemId && (
+        <ThinkingAnimation size="sm" text="Working" />
+      )}
+      {layout.sources.length > 0 && <Sources sources={layout.sources} />}
+      {!isLive && copyText && (
+        <div className="mt-1 flex opacity-0 transition-opacity focus-within:opacity-100 group-hover/turn:opacity-100">
+          <CopyButton text={copyText} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+const MessageBubble: React.FC<MessageBubbleProps> = ({ message, isLive = false }) => {
+  if (message.sender === 'USER') {
+    return (
+      <div className="flex justify-end">
+        {/* Links default to the accent colour, which would vanish on the accent bubble. */}
+        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-sm text-accent-foreground [&_a]:text-current">
+          {message.text}
+        </div>
       </div>
+    )
+  }
+  return (
+    <div className="w-full min-w-0 text-[15px] leading-7 text-foreground">
+      <AssistantTurn message={message} isLive={isLive} />
     </div>
   )
 }

@@ -5,8 +5,14 @@ from langchain_core.language_models import BaseChatModel
 
 class BaseChatProvider(ABC):
     @abstractmethod
-    def get_langchain_llm(self, streaming: bool = False) -> BaseChatModel:
-        """Return a LangChain-compatible chat model."""
+    def get_langchain_llm(
+        self, streaming: bool = False, reasoning_level: str = "off"
+    ) -> BaseChatModel:
+        """Return a LangChain-compatible chat model.
+
+        reasoning_level ("off" | "low" | "medium" | "high") applies only to models that
+        can reason (src.providers.models.REASONING_STYLES); others ignore it.
+        """
 
     @abstractmethod
     def supports_tool_calling(self) -> bool:

@@ -11,9 +11,15 @@ export interface SettingsData {
     chat_provider: string
     chat_model: string
     timezone: string
+    reasoning_level: ReasoningLevel
   }
   available_providers: Record<string, ProviderInfo>
+  reasoning_levels: ReasoningLevel[]
+  /** Per provider, the models that can reason; the level is ignored for the rest. */
+  reasoning_models: Record<string, string[]>
 }
+
+export type ReasoningLevel = 'off' | 'low' | 'medium' | 'high'
 
 export async function fetchSettings(): Promise<SettingsData> {
   const { data } = await api.get('/settings')
@@ -24,6 +30,7 @@ export async function updateSettings(body: {
   chat_provider?: string
   chat_model?: string
   timezone?: string
+  reasoning_level?: ReasoningLevel
 }): Promise<SettingsData> {
   const { data } = await api.put('/settings', body)
   return data

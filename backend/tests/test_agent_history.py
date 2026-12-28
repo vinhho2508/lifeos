@@ -157,7 +157,7 @@ async def test_history_is_shared_across_platforms(owner, monkeypatch):
     await run_turn(owner, "hello from slack", PlatformEnum.SLACK)
 
     system, *seen = model.calls[0]
-    assert "chatting from slack" in system.content
+    assert "chatting from slack" in system.text
     assert [m.content for m in seen] == [
         "hello from the web",
         "Noted on the web.",

@@ -23,6 +23,7 @@ from src.agent.events import (
 )
 from src.agent.history import load_history
 from src.agent.middleware import MAX_STEPS, build_middleware
+from src.agent.plan import PLAN_TOOL, PlanTracker
 from src.agent.subagent import delegate_task
 from src.agent.tools import TOOLS
 from src.core.database import async_session_factory
@@ -34,6 +35,8 @@ from src.services.settings_service import get_user_settings
 
 # Strong references so background runs are not garbage-collected mid-flight.
 _background_runs: set[asyncio.Task] = set()
+# The run in flight for each conversation, so the user can stop it.
+_active_runs: dict[uuid.UUID, "AgentRun"] = {}
 
 
 def build_model(user_settings: UserSettings) -> BaseChatModel:
@@ -42,7 +45,9 @@ def build_model(user_settings: UserSettings) -> BaseChatModel:
     if not provider.api_key:
         logger.info(f"No API key for {provider.provider_name}; using the demo model")
         return demo_model()
-    return provider.get_langchain_llm(streaming=True)
+    return provider.get_langchain_llm(
+        streaming=True, reasoning_level=user_settings.reasoning_level or "off"
+    )
 
 
 MAIN_TOOLS = [*TOOLS, delegate_task]
@@ -53,7 +58,7 @@ def build_agent(model: BaseChatModel):
         model,
         MAIN_TOOLS,
         context_schema=AgentContext,
-        middleware=build_middleware(),
+        middleware=build_middleware(plan=True),
         checkpointer=get_checkpointer(),
     )
 
@@ -61,6 +66,25 @@ def build_agent(model: BaseChatModel):
 # ---------------------------------------------------------------------------
 # Stream mapping
 # ---------------------------------------------------------------------------
+
+
+def _reasoning_text(block: dict) -> str:
+    """Reasoning text of one streamed block, across provider formats.
+
+    Anthropic and Gemini: {"type": "thinking", "thinking": ...}. OpenAI Responses API:
+    {"type": "reasoning", "summary": [{"type": "summary_text", "text": ..., "index": n}]},
+    where a new summary part (index > 0) starts with an empty text: a paragraph break.
+    LangChain's standard v1 blocks: {"type": "reasoning", "reasoning": ...}.
+    """
+    text = block.get("thinking") or block.get("reasoning") or ""
+    for part in block.get("summary") or []:
+        if not isinstance(part, dict):
+            continue
+        if part.get("text"):
+            text += part["text"]
+        elif part.get("index"):
+            text += "\n\n"
+    return text
 
 
 def _content_deltas(content: Any) -> list[dict]:
@@ -76,17 +100,22 @@ def _content_deltas(content: Any) -> list[dict]:
             if kind in ("text", "output_text") and block.get("text"):
                 events.append({"type": "text", "delta": block["text"]})
             elif kind in ("thinking", "reasoning"):
-                text = block.get("thinking") or block.get("reasoning") or ""
-                if text:
+                if text := _reasoning_text(block):
                     events.append({"type": "thinking", "delta": text})
     return events
 
 
 def _with_parent(block: dict, event: dict) -> dict:
-    # A subagent's step names the delegate_task call it ran under.
-    if event.get("parent_id"):
-        block["parent_id"] = event["parent_id"]
+    # A subagent's step names the delegate_task call it ran under; a main step names
+    # the plan item it was filed under.
+    for key in ("parent_id", "plan_item_id"):
+        if event.get(key):
+            block[key] = event[key]
     return block
+
+
+def _stamp(event: dict, plan_item_id: str | None) -> dict:
+    return {**event, "plan_item_id": plan_item_id} if plan_item_id else event
 
 
 def _is_top_level(meta: dict) -> bool:
@@ -137,12 +166,37 @@ class TurnRecorder:
                 "output": stored_output(event["output"], event["name"]),
             }
             self.blocks.append(_with_parent(block, event))
+        elif kind == "plan":
+            plan = next((b for b in self.blocks if b["type"] == "plan"), None)
+            if plan is None:
+                # First, where it renders, and out of the way of segment_end's walk.
+                self.blocks.insert(0, {"type": "plan", "items": event["items"]})
+            else:
+                plan["items"] = event["items"]
+        elif kind == "segment_end":
+            self._end_segment(event.get("plan_item_id"))
         elif kind == "citation":
             self.blocks.append({k: v for k, v in event.items()})
         elif kind == "image":
             self.blocks.append({"type": "image", "url": event["url"], "alt": event.get("alt", "")})
         elif kind == "artifact":
             self.blocks.append({k: v for k, v in event.items()})
+
+    def _end_segment(self, plan_item_id: str | None) -> None:
+        """The model step that just ended called tools: its text was narration.
+
+        Its text and thinking are the trailing text/thinking blocks; file them under
+        the plan item the step worked on.
+        """
+        for i in range(len(self.blocks) - 1, -1, -1):
+            block = self.blocks[i]
+            if block["type"] == "text":
+                block = {"type": "narration", "text": block["text"]}
+            elif block["type"] != "thinking":
+                break
+            if plan_item_id:
+                block["plan_item_id"] = plan_item_id
+            self.blocks[i] = block
 
     @property
     def plain_text(self) -> str:
@@ -170,6 +224,7 @@ class AgentRun:
         self.conversation_id = conversation_id
         self.queue: asyncio.Queue[dict | None] = asyncio.Queue()
         self.task: asyncio.Task | None = None
+        self.user_id: uuid.UUID | None = None
 
     async def events(self) -> AsyncIterator[dict]:
         while (event := await self.queue.get()) is not None:
@@ -187,6 +242,11 @@ async def _execute(
     steps = 0
     usage = {"input_tokens": 0, "output_tokens": 0}
     stop_reason = "end_turn"
+    plan = PlanTracker()
+    # The plan item each tool call was filed under, to stamp its result the same way.
+    call_items: dict[str, str | None] = {}
+    # Whether the current model step has streamed text or thinking yet.
+    step_has_content = False
 
     def emit(event: dict) -> None:
         recorder.apply(event)
@@ -198,7 +258,8 @@ async def _execute(
             context=context,
             config={
                 "configurable": {"thread_id": str(run.run_id)},
-                "recursion_limit": 4 * MAX_STEPS + 10,
+                # Each step runs several graph nodes (model, tools, middleware hooks).
+                "recursion_limit": 6 * MAX_STEPS + 10,
                 # LangSmith: conversation_id groups a conversation's turns into one Thread.
                 "run_name": "lifeos-agent",
                 "tags": [context.platform.value],
@@ -219,6 +280,7 @@ async def _execute(
                     and isinstance(message, AIMessageChunk)
                 ):
                     for event in _content_deltas(message.content):
+                        step_has_content = True
                         emit(event)
                 continue
             if mode == "custom":
@@ -236,13 +298,33 @@ async def _execute(
                         steps += 1
                         for key in usage:
                             usage[key] += (m.usage_metadata or {}).get(key, 0)
+                        # Plan first: this step's narration and calls belong to the
+                        # item its write_todos call just marked in progress.
+                        plan_calls = [c for c in m.tool_calls if c["name"] == PLAN_TOOL]
+                        updated = False
+                        if len(plan_calls) == 1:
+                            if event := plan.update_from_call(plan_calls[0]["args"]):
+                                updated = True
+                                emit(event)
+                        item_id = plan.step_item_id(updated)
+                        if m.tool_calls and step_has_content:
+                            segment = {"type": "segment_end", "kind": "narration"}
+                            emit(_stamp(segment, item_id))
+                        step_has_content = False
                         for event in tool_call_events(m):
-                            emit(event)
+                            if event["name"] == PLAN_TOOL:
+                                continue
+                            call_items[event["id"]] = item_id
+                            emit(_stamp(event, item_id))
                 elif node == "tools":
                     for m in messages:
-                        if isinstance(m, ToolMessage):
-                            for event in tool_result_events(m):
-                                emit(event)
+                        if not isinstance(m, ToolMessage) or m.name == PLAN_TOOL:
+                            continue
+                        item_id = call_items.get(m.tool_call_id)
+                        for event in tool_result_events(m):
+                            if event["type"] == "tool_result":
+                                event = _stamp(event, item_id)
+                            emit(event)
                 elif node.startswith("ModelCallLimitMiddleware") and messages:
                     stop_reason = "max_steps"
                     emit(
@@ -255,6 +337,9 @@ async def _execute(
                 else:
                     continue
                 await recorder.save()
+    except asyncio.CancelledError:
+        # The user pressed stop (stop_run): keep what was done so far.
+        stop_reason = "stopped"
     except Exception as exc:
         logger.exception(f"Agent run {run.run_id} failed")
         stop_reason = "error"
@@ -266,6 +351,8 @@ async def _execute(
             }
         )
     finally:
+        if _active_runs.get(run.conversation_id) is run:
+            del _active_runs[run.conversation_id]
         try:
             await recorder.save()
         except Exception:
@@ -320,6 +407,7 @@ async def start_run(
         db.add(assistant_message)
         await db.commit()
         model = build_model(user_settings)
+        run.user_id = user_id
         context = AgentContext(
             user_id=user_id,
             timezone=user_settings.timezone,
@@ -340,4 +428,17 @@ async def start_run(
     )
     _background_runs.add(run.task)
     run.task.add_done_callback(_background_runs.discard)
+    _active_runs[conversation.id] = run
     return run
+
+
+def stop_run(user_id: uuid.UUID, conversation_id: uuid.UUID) -> bool:
+    """Stop the user's run in flight in this conversation; False if there is none.
+
+    The run ends with stop_reason "stopped" and keeps the steps finished so far.
+    """
+    run = _active_runs.get(conversation_id)
+    if run is None or run.user_id != user_id or run.task is None or run.task.done():
+        return False
+    run.task.cancel()
+    return True

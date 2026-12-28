@@ -182,6 +182,8 @@ class UserSettings(Base):
     chat_model: Mapped[str] = mapped_column(String(100), default="gpt-5.4-nano")
     # IANA zone name; relative dates in chat ("Friday 9am") resolve in this zone.
     timezone: Mapped[str] = mapped_column(String(64), default="UTC", server_default="UTC")
+    # How hard the chat model reasons: off | low | medium | high (models that can reason).
+    reasoning_level: Mapped[str] = mapped_column(String(10), default="low", server_default="low")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow

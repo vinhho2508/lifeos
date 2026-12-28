@@ -7,6 +7,7 @@ Costs a few cents per provider. Providers without an API key are skipped.
     cd backend
     python -m scripts.agent_smoke_eval                 # all providers with a key
     python -m scripts.agent_smoke_eval openai gemini   # a subset
+    REASONING_LEVEL=off python -m scripts.agent_smoke_eval   # reasoning off|low|medium|high
 """
 
 import os
@@ -97,6 +98,20 @@ def list_then_update(events):
     return f"tool errors: {[e['summary'] for e in failed]}" if failed else None
 
 
+def plans_and_shows_steps(events):
+    """A multi-step request: a plan, narration, steps filed under plan items, an answer."""
+    plans = [e for e in events if e["type"] == "plan"]
+    if not plans:
+        return f"expected a plan, got calls {[c['name'] for c in calls(events)]}"
+    if any(c["name"] == "write_todos" for c in calls(events)):
+        return "write_todos leaked into the stream as a tool step"
+    if not any(c.get("plan_item_id") for c in calls(events)):
+        return "no tool step was filed under a plan item"
+    if any(item["status"] != "completed" for item in plans[-1]["items"]):
+        return f"plan not finished: {plans[-1]['items']}"
+    return None
+
+
 CASES = [
     Case("small talk", "hi! how's it going?", no_tools),
     Case("thanks", "thanks, that's all for now", no_tools),
@@ -104,6 +119,12 @@ CASES = [
     Case("overdue", "what's overdue?", lists_overdue),
     Case("documents", "does my lease allow pets?", searches_documents),
     Case("chain", "what's overdue? mark the oldest one done", list_then_update),
+    Case(
+        "plan",
+        "give me a full overview: what's overdue, what my lease says about pets, "
+        "and add a task to buy a cat bed for next Friday 9am",
+        plans_and_shows_steps,
+    ),
 ]
 
 
@@ -139,7 +160,10 @@ async def reset_and_seed() -> User:
 async def eval_provider(name: str) -> list[tuple[str, str | None]]:
     model = AVAILABLE_PROVIDERS[name]["default_model"]
     provider = get_chat_provider(name, model)
-    runner.build_model = lambda _settings: provider.get_langchain_llm(streaming=True)
+    level = os.environ.get("REASONING_LEVEL", "low")
+    runner.build_model = lambda _settings: provider.get_langchain_llm(
+        streaming=True, reasoning_level=level
+    )
     results = []
     for case in CASES:
         # Each case starts from a fresh database so earlier turns can't help or hurt.
