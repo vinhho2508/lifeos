@@ -6,6 +6,29 @@ export interface TextBlock {
 export interface ThinkingBlock {
   type: 'thinking'
   thinking: string
+  /** The plan item the step worked on (set once the step's tools are known). */
+  plan_item_id?: string
+}
+
+/** The one sentence the agent wrote before a batch of tool calls (specs/006). */
+export interface NarrationBlock {
+  type: 'narration'
+  text: string
+  plan_item_id?: string
+}
+
+export type PlanItemStatus = 'pending' | 'in_progress' | 'completed'
+
+export interface PlanItem {
+  id: string
+  content: string
+  status: PlanItemStatus
+}
+
+/** The turn's latest plan; always the first block of a message that has one. */
+export interface PlanBlock {
+  type: 'plan'
+  items: PlanItem[]
 }
 
 export interface ImageBlock {
@@ -16,6 +39,8 @@ export interface ImageBlock {
 
 export interface CitationBlock {
   type: 'citation'
+  /** The search step that found it (absent on messages stored before specs/006). */
+  tool_call_id?: string
   document_id: string
   chunk_text: string
   source_name: string
@@ -30,6 +55,7 @@ export interface ToolCallBlock {
   input: Record<string, unknown>
   /** Set on a subagent's step: the id of the delegate_task call it ran under. */
   parent_id?: string
+  plan_item_id?: string
 }
 
 export interface ToolResultBlock {
@@ -41,6 +67,7 @@ export interface ToolResultBlock {
   output: unknown
   /** Set on a subagent's step: the id of the delegate_task call it ran under. */
   parent_id?: string
+  plan_item_id?: string
 }
 
 /** An artifact the agent created or changed; opens the artifact panel (specs/004-artifacts). */
@@ -62,6 +89,8 @@ export interface ErrorBlock {
 export type ContentBlock =
   | TextBlock
   | ThinkingBlock
+  | NarrationBlock
+  | PlanBlock
   | ImageBlock
   | CitationBlock
   | ToolCallBlock
@@ -97,8 +126,17 @@ export interface ContentDelta {
   title?: string
   artifact_type?: 'markdown' | 'html'
   preview?: string
-  stop_reason?: 'end_turn' | 'max_steps' | 'error'
+  stop_reason?: 'end_turn' | 'max_steps' | 'error' | 'stopped'
   parent_id?: string
+  page?: number | null
+  heading_path?: string | null
+  /** `plan`: the full plan snapshot. */
+  items?: PlanItem[]
+  /** `segment_end`: what the step's text was (always `narration` for now). */
+  kind?: string
+  plan_item_id?: string
+  /** `citation`: the search step that found it. */
+  tool_call_id?: string
 }
 
 export interface Conversation {

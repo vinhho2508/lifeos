@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMe
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.agent.plan import plan_line
 from src.core.logging import logger
 from src.models.all_models import Message, SenderEnum
 
@@ -40,6 +41,7 @@ def assistant_blocks_to_messages(blocks: list[dict]) -> list[BaseMessage]:
     text = ""
     calls: list[dict] = []
     results: dict[str, dict] = {}
+    plan_items: list[dict] = []
 
     def flush() -> None:
         nonlocal text, calls, results
@@ -75,7 +77,9 @@ def assistant_blocks_to_messages(blocks: list[dict]) -> list[BaseMessage]:
             # in the parent delegate_task result.
             continue
         kind = block.get("type")
-        if kind == "text":
+        if kind == "plan":
+            plan_items = block.get("items") or []
+        elif kind in ("text", "narration"):  # narration: the text of a tool-calling step
             if calls:  # text after a tool step starts the next model step
                 flush()
             text += block.get("text", "")
@@ -88,6 +92,14 @@ def assistant_blocks_to_messages(blocks: list[dict]) -> list[BaseMessage]:
         # thinking, image, citation and artifact blocks are UI-only and not replayed;
         # the tool_result already gives the model an artifact's id and version
     flush()
+    if plan_items:
+        # The turn's final plan, so "finish the rest" works on a later turn.
+        line = plan_line(plan_items)
+        last = out[-1] if out else None
+        if isinstance(last, AIMessage) and not last.tool_calls:
+            out[-1] = AIMessage(content=f"{line}\n\n{last.content}")
+        else:
+            out.append(AIMessage(content=line))
     return out
 
 

@@ -1,12 +1,16 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { ArrowUp, Sparkles } from 'lucide-react'
+import { ArrowUp, Sparkles, Square } from 'lucide-react'
 import { Button, TextArea } from '@heroui/react'
-import { Message, ContentBlock, ContentDelta } from '@/types/chat'
+import { Message, ContentDelta } from '@/types/chat'
 import { syncBrowserTimezone } from '@/services/settingsApi'
 import { handleUnauthorized } from '@/services/api'
-import { createConversation, getConversationMessages } from '@/services/chatApi'
+import { createConversation, getConversationMessages, stopRun } from '@/services/chatApi'
 import MessageBubble from './MessageBubble'
 import ThinkingAnimation from './ThinkingAnimation'
+import { answerText, applyDelta } from './turn'
+
+/** The reading column: chat text past ~720px gets hard to follow. */
+const COLUMN = 'mx-auto w-full max-w-[720px]'
 
 const SUGGESTIONS = [
   'What is on my task board?',
@@ -37,6 +41,7 @@ const Chat: React.FC<ChatProps> = ({
   const [input, setInput] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
   const [hasReceivedFirstToken, setHasReceivedFirstToken] = useState(false)
+  const [isStopping, setIsStopping] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -155,7 +160,7 @@ const Chat: React.FC<ChatProps> = ({
                 next[next.length - 1] = {
                   ...lastMsg,
                   content: updatedContent,
-                  text: blocksToText(updatedContent),
+                  text: answerText(updatedContent),
                 }
                 return next
               })
@@ -180,10 +185,24 @@ const Chat: React.FC<ChatProps> = ({
       ])
     } finally {
       setIsStreaming(false)
+      setIsStopping(false)
       setHasReceivedFirstToken(false)
       onTurnComplete?.()
     }
   }, [input, isStreaming, onConversationCreated, onTurnComplete, onArtifact])
+
+  // Stop the run; the stream then ends with what was done so far.
+  const handleStop = useCallback(async () => {
+    const id = activeIdRef.current
+    if (!id || isStopping) return
+    setIsStopping(true)
+    try {
+      await stopRun(id)
+    } catch (err) {
+      console.warn('Stop failed (the run may have just finished):', err)
+      setIsStopping(false)
+    }
+  }, [isStopping])
 
   // Determine if we should show the global thinking indicator:
   // streaming is active and no first token yet
@@ -220,22 +239,25 @@ const Chat: React.FC<ChatProps> = ({
             </div>
           </div>
         ) : (
-          <div className="space-y-5 pb-4">
+          <div className={`${COLUMN} space-y-6 px-1 pb-6 pt-2`}>
             {messages.map((m, i) => (
               <MessageBubble
                 key={i}
                 message={m}
-                isStreaming={isStreaming}
-                isLast={i === messages.length - 1}
+                isLive={isStreaming && i === messages.length - 1 && m.sender === 'ASSISTANT'}
               />
             ))}
             {/* Global thinking indicator: streaming started, no token yet */}
-            {showGlobalThinking && <ThinkingAnimation />}
+            {showGlobalThinking && messages[messages.length - 1]?.sender === 'USER' && (
+              <ThinkingAnimation size="sm" text="Working" />
+            )}
           </div>
         )}
       </div>
 
-      <div className="mt-2 flex items-end gap-2 rounded-2xl border border-border bg-surface p-2 shadow-surface focus-within:border-accent">
+      <div
+        className={`${COLUMN} mt-2 flex items-end gap-2 rounded-2xl border border-border bg-surface p-2 shadow-surface focus-within:border-accent`}
+      >
         <TextArea
           ref={inputRef}
           aria-label="Message"
@@ -252,135 +274,31 @@ const Chat: React.FC<ChatProps> = ({
           disabled={isStreaming}
           className="max-h-[200px] min-h-9 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 shadow-none outline-none focus-visible:ring-0"
         />
-        <Button
-          isIconOnly
-          aria-label="Send message"
-          isDisabled={!canSend}
-          onPress={handleSend}
-          className="shrink-0 rounded-xl"
-        >
-          <ArrowUp className="size-4" />
-        </Button>
+        {isStreaming ? (
+          <Button
+            isIconOnly
+            variant="secondary"
+            aria-label="Stop"
+            isDisabled={isStopping}
+            onPress={handleStop}
+            className="shrink-0 rounded-xl"
+          >
+            <Square className="size-3.5 fill-current" />
+          </Button>
+        ) : (
+          <Button
+            isIconOnly
+            aria-label="Send message"
+            isDisabled={!canSend}
+            onPress={handleSend}
+            className="shrink-0 rounded-xl"
+          >
+            <ArrowUp className="size-4" />
+          </Button>
+        )}
       </div>
     </div>
   )
-}
-
-/**
- * Apply a streaming delta to the current content blocks.
- */
-function applyDelta(blocks: ContentBlock[], delta: ContentDelta): ContentBlock[] {
-  const next = [...blocks]
-
-  switch (delta.type) {
-    case 'text': {
-      const last = next[next.length - 1]
-      if (last && last.type === 'text') {
-        next[next.length - 1] = { ...last, text: last.text + (delta.delta ?? '') }
-      } else {
-        next.push({ type: 'text', text: delta.delta ?? '' })
-      }
-      break
-    }
-    case 'thinking': {
-      const last = next[next.length - 1]
-      if (last && last.type === 'thinking') {
-        next[next.length - 1] = { ...last, thinking: last.thinking + (delta.delta ?? '') }
-      } else {
-        next.push({ type: 'thinking', thinking: delta.delta ?? '' })
-      }
-      break
-    }
-    case 'image': {
-      next.push({
-        type: 'image',
-        url: delta.url || '',
-        alt: delta.alt,
-      })
-      break
-    }
-    case 'citation': {
-      next.push({
-        type: 'citation',
-        document_id: delta.document_id || '',
-        chunk_text: delta.chunk_text || '',
-        source_name: delta.source_name || 'Document',
-      })
-      break
-    }
-    case 'tool_call': {
-      next.push({
-        type: 'tool_call',
-        id: delta.id || '',
-        name: delta.name || 'tool',
-        input: delta.input || {},
-        ...(delta.parent_id ? { parent_id: delta.parent_id } : {}),
-      })
-      break
-    }
-    case 'tool_result': {
-      // Rendered inside its tool_call's card, matched by id (see MessageBubble).
-      next.push({
-        type: 'tool_result',
-        id: delta.id || '',
-        name: delta.name || 'tool',
-        status: delta.status || 'ok',
-        summary: delta.summary || '',
-        output: delta.output ?? null,
-        ...(delta.parent_id ? { parent_id: delta.parent_id } : {}),
-      })
-      break
-    }
-    case 'artifact': {
-      if (!delta.id || !delta.version) break
-      next.push({
-        type: 'artifact',
-        id: delta.id,
-        version: delta.version,
-        title: delta.title || 'Artifact',
-        artifact_type: delta.artifact_type || 'markdown',
-        url: delta.url,
-        preview: delta.preview,
-      })
-      break
-    }
-    case 'error': {
-      next.push({ type: 'error', message: delta.message || 'Something went wrong.' })
-      break
-    }
-    default:
-      break
-  }
-
-  return next
-}
-
-/**
- * Convert content blocks back to plain text for fallback display.
- */
-function blocksToText(blocks: ContentBlock[]): string {
-  return blocks
-    .map((b) => {
-      switch (b.type) {
-        case 'text':
-          return b.text
-        case 'thinking':
-          return `\n[Thinking: ${b.thinking}]\n`
-        case 'image':
-          return `\n[Image: ${b.alt || b.url}]\n`
-        case 'citation':
-          return `\n[Source: ${b.source_name}]\n`
-        case 'tool_call':
-          return b.parent_id ? '' : `\n[Tool: ${b.name}]\n`
-        case 'tool_result':
-          return b.parent_id ? '' : `\n[Result: ${b.summary}]\n`
-        case 'artifact':
-          return `\n[Artifact: ${b.title}]\n`
-        default:
-          return ''
-      }
-    })
-    .join('')
 }
 
 export default Chat

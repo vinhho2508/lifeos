@@ -41,7 +41,7 @@ async def test_create_task_resolves_due_date_in_user_timezone(owner, monkeypatch
 
     events = await run_turn(owner, "remind me to pay rent Friday 9am")
 
-    system_prompt = model.calls[0][0].content
+    system_prompt = model.calls[0][0].text
     assert "(Asia/Ho_Chi_Minh)" in system_prompt and "+0700" in system_prompt
 
     [task] = await tasks_of(owner)

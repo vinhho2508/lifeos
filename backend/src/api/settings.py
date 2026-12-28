@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.auth import get_current_user
 from src.core.database import get_db
 from src.models.all_models import User
-from src.providers.models import AVAILABLE_PROVIDERS
+from src.providers.models import AVAILABLE_PROVIDERS, REASONING_LEVELS, reasoning_models
 from src.services.settings_service import (
     get_user_settings,
     is_valid_timezone,
@@ -19,19 +19,28 @@ class UpdateSettingsRequest(BaseModel):
     chat_provider: str | None = None
     chat_model: str | None = None
     timezone: str | None = None
+    reasoning_level: str | None = None
 
 
-@router.get("")
-async def get_settings(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    settings = await get_user_settings(db, user.id)
+def _response(settings) -> dict:
     return {
         "settings": {
             "chat_provider": settings.chat_provider,
             "chat_model": settings.chat_model,
             "timezone": settings.timezone,
+            "reasoning_level": settings.reasoning_level,
         },
         "available_providers": AVAILABLE_PROVIDERS,
+        "reasoning_levels": list(REASONING_LEVELS),
+        # Per provider, the models that can reason; the level is ignored for the rest.
+        "reasoning_models": reasoning_models(),
     }
+
+
+@router.get("")
+async def get_settings(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    settings = await get_user_settings(db, user.id)
+    return _response(settings)
 
 
 @router.put("")
@@ -69,15 +78,15 @@ async def update_settings(
             raise HTTPException(status_code=422, detail=f"Unknown timezone: {req.timezone}")
         update_data["timezone"] = req.timezone
 
+    if req.reasoning_level is not None:
+        if req.reasoning_level not in REASONING_LEVELS:
+            raise HTTPException(
+                status_code=422, detail=f"Unknown reasoning level: {req.reasoning_level}"
+            )
+        update_data["reasoning_level"] = req.reasoning_level
+
     if not update_data:
         raise HTTPException(status_code=400, detail="No fields to update")
 
     settings = await update_user_settings(db, user.id, update_data)
-    return {
-        "settings": {
-            "chat_provider": settings.chat_provider,
-            "chat_model": settings.chat_model,
-            "timezone": settings.timezone,
-        },
-        "available_providers": AVAILABLE_PROVIDERS,
-    }
+    return _response(settings)

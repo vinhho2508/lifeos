@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.agent.runner import start_run
+from src.agent.runner import start_run, stop_run
 from src.core.auth import get_current_user
 from src.core.database import get_db
 from src.models.all_models import Conversation, Message, PlatformEnum, User
@@ -72,6 +72,14 @@ async def chat_stream(req: ChatStreamRequest, user: User = Depends(get_current_u
         media_type="application/x-ndjson",
         headers={"X-Conversation-Id": str(run.conversation_id)},
     )
+
+
+@router.post("/conversations/{conversation_id}/stop", status_code=204)
+async def stop_conversation_run(conversation_id: uuid.UUID, user: User = Depends(get_current_user)):
+    """Stop the run in flight in this conversation; it ends with stop_reason "stopped"."""
+    if not stop_run(user.id, conversation_id):
+        raise HTTPException(status_code=404, detail="No run in progress")
+    return Response(status_code=204)
 
 
 @router.get("/conversations", response_model=list[ConversationOut])

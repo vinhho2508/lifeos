@@ -5,6 +5,8 @@
 - ModelCallLimitMiddleware: caps the loop at MAX_STEPS model calls per run (subagents
   use their own, smaller cap).
 - ModelRetryMiddleware: retries transient provider errors (429/5xx/timeouts).
+- TodoListMiddleware (main agent only): the write_todos plan tool, shown to the user
+  as the turn's plan (see plan.py).
 """
 
 import asyncio
@@ -16,6 +18,7 @@ from langchain.agents.middleware import (
     ModelCallLimitMiddleware,
     ModelRequest,
     ModelRetryMiddleware,
+    TodoListMiddleware,
     dynamic_prompt,
 )
 from langchain_core.messages import ToolMessage
@@ -26,7 +29,8 @@ from src.agent.context import AgentContext
 from src.agent.tools import DEFAULT_TOOL_TIMEOUT, TOOL_TIMEOUTS, ToolError
 from src.core.logging import logger
 
-MAX_STEPS = 10
+# Plan updates (write_todos) take steps of their own, hence the headroom.
+MAX_STEPS = 15
 MODEL_RETRIES = 2
 RETRY_INITIAL_DELAY = 1.0
 
@@ -69,7 +73,20 @@ Independent subtasks can run in parallel (at most 3 per turn). Subagents can onl
 reports, and you write the final answer.
 - If a tool returns an error, fix the call or explain the problem; do not repeat the same \
 failing call.
-- Keep replies short and conversational. Markdown is fine."""
+- Keep replies short and conversational. Markdown is fine.
+
+Showing your work (the user sees your plan and steps live):
+- For a request that needs several distinct steps, first write a short plan with \
+write_todos (2-6 items, each a plain-language outcome like "Find the Q3 notes"). Skip the \
+plan for small talk and for requests one or two tool calls can answer.
+- Keep the plan current: never call a tool for an item that isn't in_progress. When you \
+move on, mark the finished item completed and the next one in_progress with write_todos \
+in the same message as the next item's tool calls (this saves steps). Mark the last \
+item completed before you write the final answer.
+- Before each batch of tool calls, write one short sentence saying what you are about to \
+do and why (e.g. "Your notes don't mention the deadline, so I'll check your tasks."). \
+Don't repeat the plan or narrate the obvious.
+- The final answer comes after all tool calls; never put it in a narration sentence."""
 
 
 def prompt_facts(ctx: AgentContext) -> dict:
@@ -135,10 +152,13 @@ def is_retryable_provider_error(exc: Exception) -> bool:
 
 
 def build_middleware(
-    prompt: AgentMiddleware = time_aware_prompt, max_steps: int = MAX_STEPS
+    prompt: AgentMiddleware = time_aware_prompt,
+    max_steps: int = MAX_STEPS,
+    plan: bool = False,
 ) -> list[AgentMiddleware]:
     return [
         prompt,
+        *([TodoListMiddleware()] if plan else []),
         ToolGuard(),
         ModelCallLimitMiddleware(run_limit=max_steps, exit_behavior="end"),
         ModelRetryMiddleware(

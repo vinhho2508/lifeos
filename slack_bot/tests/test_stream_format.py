@@ -131,3 +131,40 @@ def test_subagent_steps_collapse_into_the_delegate_line():
         },
     )
     assert deltas_to_text(raw) == "🔧 Ran subtask: Done in 2 steps · 1 tool call"
+
+
+def test_plan_shows_as_checklist_and_narration_ends_its_line():
+    raw = ndjson(
+        {
+            "type": "plan",
+            "items": [
+                {"id": "1", "content": "Find notes", "status": "in_progress"},
+                {"id": "2", "content": "Summarize", "status": "pending"},
+            ],
+        },
+        {"type": "text", "delta": "Searching your notes."},
+        {"type": "segment_end", "kind": "narration", "plan_item_id": "1"},
+        {"type": "tool_call", "id": "c1", "name": "search_documents", "input": {}},
+        {
+            "type": "tool_result",
+            "id": "c1",
+            "name": "search_documents",
+            "status": "ok",
+            "summary": "2 passages found",
+            "output": [],
+        },
+        {
+            "type": "plan",
+            "items": [
+                {"id": "1", "content": "Find notes", "status": "completed"},
+                {"id": "2", "content": "Summarize", "status": "completed"},
+            ],
+        },
+        {"type": "text", "delta": "Here is the summary."},
+    )
+
+    text = deltas_to_text(raw)
+
+    assert text.startswith("☑ Find notes\n☑ Summarize\n\n")
+    assert "Searching your notes.\n🔧 Searched documents: 2 passages found" in text
+    assert text.endswith("Here is the summary.")

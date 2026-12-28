@@ -8,6 +8,7 @@ interface SelectFieldProps {
   onChange: (value: string) => void
   description?: string
   placeholder?: string
+  isDisabled?: boolean
 }
 
 /** Labeled single-select over a flat option list (thin wrapper over HeroUI Select). */
@@ -18,9 +19,11 @@ const SelectField: React.FC<SelectFieldProps> = ({
   onChange,
   description,
   placeholder = 'Select one',
+  isDisabled,
 }) => (
   <Select
     fullWidth
+    isDisabled={isDisabled}
     placeholder={placeholder}
     value={value || null}
     onChange={(key) => key != null && onChange(String(key))}

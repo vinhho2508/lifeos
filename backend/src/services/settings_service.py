@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.logging import logger
 from src.models.all_models import User, UserSettings
-from src.providers.models import AVAILABLE_PROVIDERS
+from src.providers.models import AVAILABLE_PROVIDERS, REASONING_LEVELS
 
 
 def is_valid_timezone(name: str) -> bool:
@@ -68,6 +68,11 @@ async def update_user_settings(db: AsyncSession, user_id: uuid.UUID, data: dict)
         if data["chat_model"] not in available_models:
             raise ValueError(f"Unknown model '{data['chat_model']}' for provider '{provider_name}'")
         settings.chat_model = data["chat_model"]
+
+    if "reasoning_level" in data:
+        if data["reasoning_level"] not in REASONING_LEVELS:
+            raise ValueError(f"Unknown reasoning level: {data['reasoning_level']}")
+        settings.reasoning_level = data["reasoning_level"]
 
     if "timezone" in data:
         if not is_valid_timezone(data["timezone"]):
